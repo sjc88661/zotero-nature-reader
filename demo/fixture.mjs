@@ -49,3 +49,17 @@ export function makeState(){
   const annotations=[{key:'DEMOHL01',color:'#a28ae5',segments:[{blockId:'S003',page:1,language:'original',start:blocks[2].original.indexOf(quote),end:blocks[2].original.indexOf(quote)+quote.length,text:quote}],paragraphRefs:[],editable:true,displayComment:'先核对实验设计，再讨论机制。'}];
   return {key:'demo-paper',paper,reading,layout:{status:'ready',revision:'demo',fonts:[],blocks:{},pages:{'1':{width:594,height:783,rotation:0},'2':{width:594,height:783,rotation:0}}},assets:{'figure.png':'data:image/svg+xml;base64,'+Buffer.from(figureSVG).toString('base64')},fonts:{},annotations,canUndo:false,appearance:{fontSize:20,fontFamily:'serif',chineseFont:'sans',fitWidth:true,showHighlights:true,theme:'light'},chat,busyChat:false,busyReading:false,connected:true,mode:'bilingual',sidebarCollapsed:false,annotationStatus:''};
 }
+
+// The mock PDF extractor missed two headings and joined the subtitle to its
+// first paragraph. Only the viewer gets this fixture. The sample note and all
+// source strings, annotation offsets and block IDs stay unchanged.
+export function makeReaderState(){
+  const state=makeState(), {reading}=state;
+  const roles=[['S004','heading'],['S005','heading']];
+  const breaks=[['S005','S006']];
+  for(const [id] of roles)reading.blocks.find(b=>b.id===id).type='paragraph';
+  reading.flow={version:2,paragraphs:breaks,folded:[{key:'notes-1',ids:['S002']}]};
+  const plan={version:1,readingId:reading.id,roles,breaks,moves:[],joins:[],captions:[]};
+  return {...state,autoReflow:true,reflowAvailable:true,busyReflow:false,
+    reflow:{status:'complete',enabled:true,hasPlan:true,revision:1,changes:roles.length+breaks.length,plan}};
+}

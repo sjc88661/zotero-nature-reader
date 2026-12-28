@@ -3,20 +3,73 @@
   const panel=document.getElementById('panel'),reader=document.getElementById('reader');
   await Promise.all([panel,reader].map(f=>f.contentDocument?.documentURI?.startsWith(location.origin+'/content/')&&f.contentDocument.readyState==='complete'?Promise.resolve():new Promise(r=>f.addEventListener('load',r,{once:true}))));
   const state=await fetch('/demo/state.json').then(r=>r.json());
-  let selected=null,timer=null;window.demoState=state;
+  let selected=null,timer=null,reflowTimer=null,toastTimer=null,navigationId=0;
+  window.demoState=state;
+  const control=id=>panel.contentDocument.getElementById(id);
+  control('reflow-cost').textContent='演示仅在本页模拟，不调用模型。正式重排会额外消耗模型额度。';
   function push(){
     const side={...state,reading:{...state.reading,figureNotes:state.reading.blocks.filter(b=>b.asset).map(b=>({blockId:b.id,page:b.page,note:b.readingNote}))},selected};
     panel.contentDocument.dispatchEvent(new panel.contentWindow.CustomEvent('znr-state',{detail:JSON.stringify(side)}));
+    control('connection').textContent='本地演示';
+    control('connection-dot').title='本地演示';
+    control('connection-dot').setAttribute('aria-label','本地演示');
+    control('archive-status').textContent=state.annotationStatus||'演示内容仅保留在本页';
     reader.contentDocument.dispatchEvent(new reader.contentWindow.CustomEvent('znr-state',{detail:JSON.stringify(state)}));
   }
-  function toast(text){const n=document.getElementById('demo-toast');n.textContent=text;n.hidden=false;setTimeout(()=>n.hidden=true,3000);}
+  function toast(text){
+    const n=document.getElementById('demo-toast');n.textContent=text;n.hidden=false;
+    clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,3000);
+  }
+  function showSidebar(visible){
+    state.sidebarCollapsed=!visible;
+    document.querySelector('.demo-workspace').style.gridTemplateColumns=visible?'':'0 minmax(0,1fr)';
+  }
+  function showComparison(){
+    state.navigation={id:'demo-reflow-'+ ++navigationId,blockId:'S004'};
+    push();
+  }
+  // Run the real reader's layout projection with a fixed plan. Progress and
+  // cancellation are independent of the prewritten chat response.
+  function reflow(mode){
+    const job=state.reflow;
+    if(mode==='cancel' && state.busyReflow){
+      clearInterval(reflowTimer);
+      state.busyReflow=false;job.status='interrupted';push();
+      toast('已停止模拟，保留此前排版。');
+      return;
+    }
+    if(state.busyReflow)return;
+    if(mode==='enable'||mode==='disable'){
+      job.enabled=mode==='enable';job.status='complete';job.revision++;
+      showComparison();
+      toast(job.enabled?'智能版已恢复两个标题，并将小标题与正文分开。':'原排版把小标题和下一段连在了一起。');
+    } else if(mode==='start'){
+      state.busyReflow=true;
+      Object.assign(job,{status:'running',done:0,total:job.changes});
+      push();
+      reflowTimer=setInterval(()=>{
+        if(++job.done<job.total){push();return;}
+        clearInterval(reflowTimer);
+        state.busyReflow=false;job.status='complete';job.enabled=true;job.revision++;
+        showComparison();
+        toast('本地模拟完成，已恢复标题和段落分隔。');
+      },600);
+    }
+  }
   async function scene(name){
-    document.body.dataset.scene=name;document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene===name));
+    document.body.dataset.scene=name;document.querySelectorAll('button[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene===name));
     if(['figure','chat'].includes(name)){
       await reader.contentWindow.ZNRTools.openFigure(state.reading.blocks.find(b=>b.id==='F001'));
       reader.contentDocument.getElementById('figure-tab-'+(name==='chat'?'chat':'note')).click();
     }else{
       const dialog=reader.contentDocument.getElementById('figure-viewer');if(dialog.open)dialog.close();
+      if(state.sidebarCollapsed){showSidebar(true);push();}
+      if(name==='reflow'){
+        showComparison();
+        if(control('reflow-controls').hidden)control('open-reflow').click();
+        toast('在左侧排版菜单切换版本，对照“结果”标题和下一段。');
+        return;
+      }
       if(name==='guide')panel.contentDocument.querySelector('[data-tab="guide"]').click();
       else panel.contentDocument.querySelector('[data-tab="highlights"]').click();
       panel.contentDocument.getElementById('tab-body').scrollTop=0;
@@ -27,7 +80,9 @@
     const {action}=message;
     if(action==='appearance'){Object.assign(state.appearance,message.appearance);push();}
     else if(action==='position'){}
-    else if(action==='toggle-sidebar'){state.sidebarCollapsed=!state.sidebarCollapsed;document.querySelector('.demo-workspace').style.gridTemplateColumns=state.sidebarCollapsed?'0 minmax(0,1fr)':'';push();}
+    else if(action==='toggle-sidebar'||action==='collapse'){showSidebar(action==='toggle-sidebar'&&state.sidebarCollapsed);push();}
+    else if(action==='auto-reflow'){state.autoReflow=message.enabled;push();toast('自动重排设置仅在本页演示。');}
+    else if(action==='reflow'&&message.paperKey===state.key){reflow(message.mode);}
     else if(action==='selection'){
       selected=message.selection;state.panelCommand={id:Date.now(),tab:'chat',prompt:message.prompt||'',focus:true};push();
       if(message.intent==='explain')handle({action:'chat',question:message.prompt||'解释这段内容',selection:selected});
