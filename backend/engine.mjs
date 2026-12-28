@@ -8,8 +8,11 @@ const { LAYOUT_VERSION, LAYOUT_MAPPING_VERSION, layoutContentHash } = await impo
 const {READING_ORDER_VERSION} = await import(new URL(`./reading-order.mjs${new URL(import.meta.url).search}`,import.meta.url).href);
 const {readingFlow} = await import(new URL(`./reading-flow.mjs${new URL(import.meta.url).search}`, import.meta.url).href);
 
+const {translated, contentId, currentReflow, runReflow} = await import(
+  new URL('./reflow.mjs'+new URL(import.meta.url).search,import.meta.url));
+
 export const PROTOCOL_VERSION = 1;
-export const VERSION = '0.2.9';
+export const VERSION = '0.2.15';
 const clone = value => structuredClone(value);
 const interrupted = new Set(['pending', 'streaming', 'extracting', 'translating']);
 
@@ -116,6 +119,10 @@ export class ReadingEngine {
         if (doc.reading && interrupted.has(doc.reading.status)) {
           doc.reading.status = 'interrupted'; doc.reading.error = '生成已中断，点击“继续精读”可接续。'; doc.reading.revision++; doc.reading.updatedAt = Date.now();
         }
+        if (doc.reflow?.status==='running') {
+          doc.reflow.status='interrupted'; doc.reflow.revision++;
+          doc.reflow.error='Harness 已重启，可重新排版。';
+        }
         this.documents.set(doc.key, doc);
         try { if (await this.migrateReadingOrder(doc)) continue; }
         catch (error) { doc.readingOrderError = '阅读顺序尚未校正，请重新打开文献：' + error.message; this.log(error); }
@@ -195,6 +202,7 @@ export class ReadingEngine {
     const doc = this.get(key);
     return clone({ key: doc.key, paper: doc.paper, attachmentKey: doc.attachmentKey, fingerprint: doc.fingerprint,
       revision: doc.revision, reading: doc.reading || null, chat: doc.chat, layout: this.layouts.get(key) || null, readingOrderError: doc.readingOrderError || '',
+      reflowAvailable: true, reflow: currentReflow(doc), busyReflow: this.jobs.has(key+':reflow'),
       busyChat: this.jobs.has(`${key}:chat`), busyReading: this.jobs.has(`${key}:reading`) });
   }
 
@@ -329,17 +337,76 @@ export class ReadingEngine {
     await this.save(doc);
   }
 
-  startReading(key) {
+  async reflow(key,mode,expected={}) {
+    const doc=this.get(key), jobKey=key+':reflow';
+    if (mode==='cancel') return this.cancel(key,'reflow');
+    if (this.jobs.has(jobKey)) return this.snapshot(key);
+    if (mode==='enable' || mode==='disable') {
+      const result=currentReflow(doc);
+      if (expected.revision!=null && (!result?.plan || result.revision!==expected.revision || result.contentId!==expected.contentId))
+        return this.snapshot(key);
+      if (!result?.plan) throw new Error('本篇尚无可切换的排版。');
+      result.enabled=mode==='enable';
+      result.revision++;
+      await this.save(doc);
+    } else if (mode==='start') {
+      if (this.jobs.has(key+':reading')) throw new Error('正在精读，请等待当前任务完成。');
+      if (!translated(doc.reading)) throw new Error('请先完成全文翻译。');
+      this.launchReflow(doc).catch(error=>this.log(error));
+    } else throw new Error('未知的排版操作。');
+    return this.snapshot(key);
+  }
+
+  launchReflow(doc,parentSignal) {
+    const jobKey=doc.key+':reflow', existing=this.jobs.get(jobKey);
+    if (existing) return existing.promise;
+    const controller=new AbortController();
+    const signal=parentSignal ? AbortSignal.any([parentSignal,controller.signal]) : controller.signal;
+    const previous=currentReflow(doc);
+    const result=doc.reflow={
+      readingId:doc.reading.id,contentId:contentId(doc.reading),
+      revision:(previous?.revision||0)+1,status:'running',error:'',done:0,total:0,
+      enabled:previous?.enabled||false,hasPlan:!!previous?.plan,plan:previous?.plan||null,
+      changes:previous?.changes||0,skipped:0
+    };
+    const progress=(done,total)=>{
+      Object.assign(result,{done,total}); return this.save(doc);
+    };
+    const promise=(async()=>{
+      try {
+        await this.save(doc);
+        signal.throwIfAborted();
+        this.ensureLayout(doc);
+        await this.layoutJobs.get(doc.key);
+        const update=await runReflow(doc,this.layouts.get(doc.key),this.model,signal,progress);
+        signal.throwIfAborted();
+        if (currentReflow(doc)!==result) throw new Error('文献内容已更新，请重新排版。');
+        Object.assign(result,update,{status:'complete',hasPlan:!!update.plan,enabled:!!update.plan});
+      } catch (error) {
+        result.status=signal.aborted?'interrupted':'error';
+        result.error=signal.aborted?'':String(error.message||'请稍后重试。').slice(0,180);
+      } finally {
+        result.revision++;
+        this.jobs.delete(jobKey);
+        await this.save(doc);
+      }
+    })();
+    this.jobs.set(jobKey,{controller,promise});
+    return promise;
+  }
+
+  startReading(key,{autoReflow=true}={}) {
     const doc = this.get(key), jobKey = `${key}:reading`;
     if (this.jobs.has(jobKey)) return this.snapshot(key);
+    if (this.jobs.has(key+':reflow')) throw new Error('本篇正在智能重排，请稍后继续精读。');
     if (doc.reading?.status === 'complete' && !doc.reading.blocks.some(b => b.asset && ['figure', 'table'].includes(b.type) && b.readingNote?.status !== 'complete')) return this.snapshot(key);
     const controller = new AbortController();
-    const promise = this.generate(doc, controller.signal).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
+    const promise = this.generate(doc, controller.signal,autoReflow).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
     this.jobs.set(jobKey, { controller, promise });
     return this.snapshot(key);
   }
 
-  async generate(doc, signal) {
+  async generate(doc, signal,autoReflow=true) {
     doc.reading ||= { id: `${doc.attachmentKey}:${doc.fingerprint}`, attachmentKey: doc.attachmentKey,
       fingerprint: doc.fingerprint, title: doc.paper.title, status: 'extracting', revision: 0,
       totalBlocks: 0, doneBlocks: 0, blocks: [], guide: null, assets: [], notes: [], error: '', updatedAt: Date.now() };
@@ -359,7 +426,8 @@ export class ReadingEngine {
       await this.layoutJobs.get(doc.key);
       await this.updateReadingFlow(doc);
       const paragraphById = new Map((reading.flow?.paragraphs || []).flatMap(ids => ids.map(id => [id,ids])));
-      for (const batch of translationBatches(reading.blocks,6000,reading.flow?.paragraphs)) {
+      const batches=translationBatches(reading.blocks,6000,reading.flow?.paragraphs);
+      for (const batch of batches) {
         signal.throwIfAborted();
         const input = batch.map(block => ({ id: block.id, page: block.page, type: block.type, original: block.original,
           paragraphIds: paragraphById.get(block.id) || [block.id] }));
@@ -380,6 +448,12 @@ export class ReadingEngine {
         await this.checkpointReading(doc);
       }
       signal.throwIfAborted();
+      // Only a newly finished translation starts an automatic run. Resuming
+      // a failed guide or opening a saved paper must never incur another call.
+      if (autoReflow && batches.length && translated(reading) && !currentReflow(doc)) {
+        await this.launchReflow(doc,signal).catch(error=>this.log(error));
+        signal.throwIfAborted();
+      }
       if (!reading.guide) {
         const material = reading.blocks.filter(block => block.original).map(block => `[${block.id} p.${block.page}] ${block.original}`).join('\n\n');
         const prompt = `按照 nature-reader 为文献《${doc.paper.title}》生成中文精读指南。依据下面的来源块，不补写无依据的结论。给出阅读顺序、研究目标、方法、主要结果、局限与术语。重点卡片必须引用一个真实 blockId，original 必须是该块中的连续原句，translation 为该句中文；explanation 是阅读提示。只返回 JSON：{"overview":"...","readingOrder":["..."],"highlights":[{"category":"研究目标|研究方法|主要结果|结论|局限","blockId":"S001","original":"原句","translation":"译文","explanation":"..."}],"glossary":[{"term":"...","translation":"...","note":"..."}]}。不调用工具，不输出围栏。\n\n${material}`;

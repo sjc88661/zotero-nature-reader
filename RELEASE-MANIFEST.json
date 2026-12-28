@@ -1,9 +1,9 @@
 {
-  "release": "v0.2.13",
-  "date": "2026-10-25",
+  "release": "v0.2.16",
+  "date": "2026-12-28",
   "components": {
-    "zoteroReader": "0.2.13",
-    "harnessBackend": "0.2.9",
+    "zoteroReader": "0.2.16",
+    "harnessBackend": "0.2.15",
     "obsidianBridge": "0.3.7"
   },
   "license": "MIT",
@@ -11,12 +11,15 @@
   "externalSkillsBundled": false,
   "demoData": "original fictional material; no model calls",
   "validation": {
-    "readerTests": 31,
+    "readerTests": 42,
     "bridgeTests": 24,
     "pythonReadingOrderTests": 3,
     "addonBuilds": 2,
-    "publicScreenshots": 7,
-    "screenshotsRegenerated": false,
-    "modelCalls": 0
-  }
+    "publicScreenshots": 8,
+    "screenshotsRegenerated": true,
+    "modelCalls": 0,
+    "uiTestsPassed": true,
+    "serviceTestPassed": true
+  },
+  "distribution": "source"
 }

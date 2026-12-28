@@ -1,24 +1,40 @@
 # Zotero Nature Reader
 
-Bilingual paper reading in Zotero, with discussions and annotations archived to one Obsidian note per paper.
+Read papers in English and Chinese, explore figures, and ask questions in Zotero. Discussions, guides and native annotations are archived in one Obsidian note per paper.
 
-Features include source-linked English/Chinese text, a resizable figure workspace, in-window DSH chat, Zotero native annotations, and a single archival bridge for readings, discussions, and notes.
+[中文](README.md) · [Installation](docs/INSTALL.md) · [Published packages](https://github.com/sjc88661/zotero-nature-reader/releases/latest)
 
-The first public package targets Windows and was exercised with Zotero 10. The manifest permits 10–11; other environments have not been validated. It requires a configured DeepSeek Harness, Python 3.11+, Node.js 22.19+, and separately installed `nature-reader` / `nature-shared` skills. No Obsidian plugin is required.
+![Compact sidebar and bilingual reading](media/screenshots/01-overview.png)
 
-Install both XPIs from Releases, configure your vault in the Zotero bridge settings, and follow [INSTALL.md](docs/INSTALL.md) to set up the Python environment and Harness plugin.
+## Changes in 0.2.16
 
-Current components: Reader **0.2.13**, Harness backend **0.2.9**, archival bridge **0.3.7**. Chinese selections retain their exact ranges in the bilingual view; content anchors and sentence order locate the corresponding English sentences, with a preview before saving. Uncertain matches become source-linked notes instead of paragraph-wide highlights. This is sentence-level matching, not word alignment.
+The sidebar shows the paper title and progress once. Click the title to expand it. Open **排版** for layout and connection settings, or **笔记** to jump to the note.
 
-The update also improves two-column ordering, cross-column/page continuations, metadata folding, glyph coordinates, and shared-session ownership. Existing translations, guides, discussions, and annotation IDs are reused. When upgrading, merge the new source files into the existing directory, preserve `work/`, update both XPIs, rerun the Harness setup script, then completely quit and reopen Harness after other tasks finish. Closing only its window does not reload the backend.
+Local layout checks handle page margins, two- and three-column text and table regions. After translation, the configured Harness model can check reading order, headings, paragraph breaks and caption placement. Opening a previously translated paper leaves it alone. Use **排版 → 智能重排** to review its layout.
 
-```powershell
+**Automatic reflow is on by default for new translations.** To avoid the extra model usage, switch off **排版 → 翻译后自动重排** before starting. Reflow sends block IDs, page numbers, positions, font information and short bilingual excerpts in batches. It excludes the PDF, images, annotations and chat history. Switching between saved layouts is local and preserves the PDF, translations and annotations.
+
+![Reflow controls](media/screenshots/06-reflow.png)
+
+## Installation and upgrades
+
+This source tree contains reader **0.2.16**, Harness backend **0.2.15** and archival bridge **0.3.7**. The Windows setup scripts require a configured DeepSeek Harness, Python 3.11+, Node.js 22.19+ and separately installed `nature-reader` and `nature-shared` skills. The manifest allows Zotero 10 and 11. The project has been tested with Zotero 10.
+
+1. Keep the source in a fixed location. On Windows, run `npm run build` or download matching XPIs when available in Releases.
+2. Install both XPIs into Zotero and select the Obsidian vault in the bridge settings. No Obsidian plugin is required.
+3. Follow the [setup guide](docs/INSTALL.md) for Python, skills and Harness. On upgrade, preserve `work/`, `.venv/`, plugin data and notes. Merge the updated files, update the reader and rerun `scripts/install-harness.ps1`. Let any active tasks finish before fully quitting and reopening Harness.
+
+## Development
+
+```sh
 npm test
 npm run test:bridge
-npm run build
+npm run test:service
+npm run test:ui
+npm run build:portable
 npm run demo
 ```
 
-The local interactive demo uses original fictional material and prewritten responses, without model calls or access to personal data. Screenshots and video materials are in `media/`.
+The UI tests require Chrome and Playwright. Set `PLAYWRIGHT_PATH` to the module path if needed. The portable build uses Node.js and `python3` to write both XPIs to `dist/`. The interactive demo uses fictional material and prewritten responses. Select **排版对比** to try layout switching without model calls or access to a real library.
 
-MIT license for project code and original demo/media. External dependencies and skills retain their own terms; see [THIRD_PARTY.md](THIRD_PARTY.md). Full Chinese documentation: [README.md](README.md).
+Project code and original demo materials are covered by the [MIT license](LICENSE). See [THIRD_PARTY.md](THIRD_PARTY.md) for external dependencies and skills.

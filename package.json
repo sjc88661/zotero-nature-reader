@@ -1,6 +1,6 @@
 {
   "name": "zotero-nature-reader",
-  "version": "0.2.13",
+  "version": "0.2.16",
   "private": true,
   "type": "module",
   "main": "backend/plugin.mjs",
@@ -9,7 +9,10 @@
     "test": "node --test tests/*.test.mjs",
     "test:bridge": "node --test bridge/tests/annotations.test.cjs bridge/tests/bridge.test.cjs bridge/tests/external.test.cjs",
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-all.ps1",
-    "demo": "node demo/server.mjs"
+    "demo": "node demo/server.mjs",
+    "test:ui": "node tests/sidebar.mjs && node tests/reflow-panel.mjs && node tests/reflow-ui.mjs",
+    "test:service": "node tests/reflow-service.mjs",
+    "build:portable": "python3 scripts/build-xpi.py"
   },
   "engines": {
     "node": ">=22.19"

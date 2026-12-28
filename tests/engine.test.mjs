@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ReadingEngine, parseJSON } from '../backend/engine.mjs';
 
+const unchangedLayout = JSON.stringify({roles:[],moves:[],captions:[],breaks:[],joins:[]});
 const paper = { libraryID: 1, itemKey: 'PAPER001', title: '阅读测试', attachmentKey: 'PDFFILE1' };
 test('指南解析仅修复提前闭合的外层对象，保持文字与嵌套结构',()=>{
   const raw = '{"overview":"保留 {数据} 与 \\"原文\\""},\n"readingOrder":["先读摘要"],"highlights":[],"glossary":[]}';
@@ -26,7 +27,8 @@ async function fixture(t, options = {}) {
     { id: 'F001', page: 2, type: 'figure', order: 3, original: '', translation: '', asset: 'F001.png' }
   ];
   const extract = async (_pdf, dir) => { await mkdir(path.join(dir,'assets'), {recursive:true}); const image=path.join(dir,'assets','F001.png'); await writeFile(image,'png'); return {blocks,assets:[{name:'F001.png',sourcePath:image}],notes:[],...options.source}; };
-  const model = options.model || { run: async ({prompt}) => {
+  const model = options.model || { run: async ({kind,prompt}) => {
+    if (kind === 'reflow') return unchangedLayout;
     if (prompt.startsWith('为这张图表')) return '图表阅读提示 [F001 p.2]，以图注为依据。';
     if (prompt.includes('生成中文精读指南')) return JSON.stringify({overview:'指南',readingOrder:['先读问题'],highlights:[{category:'研究目标',blockId:'S001',original:'Alpha',translation:'阿尔法',explanation:'原文依据'}],glossary:[]});
     const input=JSON.parse(prompt.slice(prompt.indexOf('\n\n{')+2)).blocks;
@@ -87,8 +89,11 @@ test('中途失败后重启只续翻未完成段落，不重写已完成译文',
   assert.equal(f.engine.snapshot(f.opened.key).reading.status,'error');
   assert.equal(f.engine.snapshot(f.opened.key).reading.blocks[0].translation,'已完成的第一段');
   await f.engine.close();
-  const prompts=[]; const restarted=new ReadingEngine({...f.config,model:{run:async({prompt})=>{prompts.push(prompt);return prompt.includes('生成中文精读指南')?JSON.stringify({overview:'恢复指南',highlights:[]}):JSON.stringify({blocks:[{id:'S002',translation:'恢复后的第二段'}]});}}});
+  const prompts=[]; const restarted=new ReadingEngine({...f.config,model:{run:async({kind,prompt})=>{
+    if (kind === 'reflow') return unchangedLayout;
+    prompts.push(prompt);return prompt.includes('生成中文精读指南')?JSON.stringify({overview:'恢复指南',highlights:[]}):JSON.stringify({blocks:[{id:'S002',translation:'恢复后的第二段'}]});}}});
   await restarted.start(); restarted.startReading(f.opened.key); await restarted.jobs.get(f.opened.key+':reading').promise;
+  assert.equal(restarted.snapshot(f.opened.key).reflow.status,'complete');
   const result=restarted.snapshot(f.opened.key).reading;
   assert.equal(result.status,'complete'); assert.equal(result.blocks[0].translation,'已完成的第一段');
   assert.equal(prompts.filter(prompt=>prompt.includes('以下来源块')).length,1);
@@ -143,7 +148,8 @@ test('并发打开同一附件只发布一份文献状态', async t => {
 
 test('无效导读保留已译正文并可继续，空条目不会污染归档契约', async t => {
   let bad=true, translations=0;
-  const f=await fixture(t,{model:{run:async({prompt})=>{
+  const f=await fixture(t,{model:{run:async({kind,prompt})=>{
+    if (kind === 'reflow') return unchangedLayout;
     if(prompt.startsWith('为这张图表'))return '图表阅读提示（模拟响应）。';
     if(prompt.includes('生成中文精读指南'))return JSON.stringify(bad?{overview:'指南',highlights:[],readingOrder:{bad:true}}:{overview:'指南',readingOrder:['先读问题'],highlights:[null],glossary:[null,{term:'Alpha',translation:'阿尔法'}]});
     translations++;const input=JSON.parse(prompt.slice(prompt.indexOf('\n\n{')+2)).blocks;return JSON.stringify({blocks:input.map(block=>({id:block.id,translation:'保留译文 '+block.id}))});

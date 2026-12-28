@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {makeState,figureSVG} from './fixture.mjs';
+import {makeState,makeReaderState,figureSVG} from './fixture.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(import.meta.url),Core=require('../bridge/addon/content/core.js');
 export function sampleNote(){
@@ -16,7 +16,7 @@ export async function startDemoServer({port=0}={}){
       const pathname=new URL(req.url,'http://localhost').pathname;
       if(req.method!=='GET'){res.writeHead(405).end();return;}
       let body,type='text/html; charset=utf-8';
-      if(pathname==='/demo/state.json'){body=JSON.stringify(makeState());type='application/json; charset=utf-8';}
+      if(pathname==='/demo/state.json'){body=JSON.stringify(makeReaderState());type='application/json; charset=utf-8';}
       else if(pathname==='/demo/assets/figure.svg'){body=figureSVG;type='image/svg+xml';}
       else if(pathname==='/demo/sample-note.md'){body=sampleNote();type='text/markdown; charset=utf-8';}
       else {

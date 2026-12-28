@@ -37,7 +37,9 @@
 
     defaultConnectionPath() {
       const env = Components.classes['@mozilla.org/process/environment;1'].getService(Components.interfaces.nsIEnvironment);
-      return PathUtils.join(env.get('USERPROFILE'), '.dsh', 'zotero-nature', 'connection.json');
+      const home = env.get('USERPROFILE') || env.get('HOME');
+      if (!home) throw new Error('Cannot locate the current user home directory.');
+      return PathUtils.join(home, '.dsh', 'zotero-nature', 'connection.json');
     }
 
     async start() {
@@ -129,7 +131,8 @@
 
     saveState() {
       const documents = [...this.known.values()].map(item => ({ key: item.key, paper: item.paper, remoteRevision: item.remoteRevision,
-        busyChat: item.busyChat, busyReading: item.busyReading, archiveError: item.archiveError || '',
+        busyChat: item.busyChat, busyReading: item.busyReading, busyReflow: item.busyReflow,
+        pendingReflow: item.pendingReflow || null, archiveError: item.archiveError || '',
         archivedReading: item.archivedReading ?? -1, archivedChat: item.archivedChat || {}, position: item.position || null, mode: item.mode || 'pdf', pdfStamp: item.pdfStamp || '' }));
       const text = JSON.stringify({ version: 1, documents }, null, 2);
       const work = this.saveTail.catch(() => {}).then(() => IOUtils.writeUTF8(this.statePath, text, { tmpPath: this.statePath + '.tmp', flush: true }));
@@ -140,9 +143,27 @@
     async absorb(snapshot) {
       const old = this.known.get(snapshot.key);
       if (old?.snapshot && old.snapshot.revision > snapshot.revision) return;
+      // On a Harness restart a background refresh can omit the layout until the
+      // PDF is opened. Keep a verified offline layout for the identical text.
+      const cached = old?.snapshot;
+      if (!snapshot.layout && cached?.layout?.status === 'ready' && snapshot.fingerprint
+        && cached.layout.fingerprint === snapshot.fingerprint && cached.reading?.id === snapshot.reading?.id
+        && cached.reading?.blocks?.length && cached.reading.blocks.length === snapshot.reading?.blocks?.length
+        && cached.reading.blocks.every((b,i) => {
+          const next=snapshot.reading.blocks[i];
+          return b.id===next.id && b.page===next.page && b.original===next.original && String(b.bbox)===String(next.bbox);
+        })) snapshot={...snapshot,layout:cached.layout};
       const item = old || { key: snapshot.key, remoteRevision: -1 };
+      // The user's display choice also works from a cached reading. Sync it
+      // only for this exact plan, never across a later reflow or PDF update.
+      if (item.pendingReflow) {
+        const pending=item.pendingReflow, current=snapshot.reflow;
+        if (current?.plan && current.contentId===pending.contentId && current.revision===pending.revision)
+          snapshot={...snapshot,reflow:{...current,enabled:pending.enabled}};
+        else item.pendingReflow=null;
+      }
       if (old && JSON.stringify(old.paper) !== JSON.stringify(snapshot.paper)) { item.archivedReading = -1; item.archivedChat = {}; }
-      item.paper = clone(snapshot.paper); item.snapshot = snapshot; item.busyChat = snapshot.busyChat; item.busyReading = snapshot.busyReading;
+      item.paper = clone(snapshot.paper); item.snapshot = snapshot; item.busyChat = snapshot.busyChat; item.busyReading = snapshot.busyReading; item.busyReflow = !!snapshot.busyReflow;
       this.known.set(item.key, item);
       await IOUtils.writeUTF8(PathUtils.join(this.directory, 'cache', item.key + '.json'), JSON.stringify(snapshot), { tmpPath: PathUtils.join(this.directory, 'cache', item.key + '.json.tmp') });
       let error = snapshot.readingOrderError || '';
@@ -180,13 +201,13 @@
         oldMargin: source.style.marginInlineStart, oldVisibility: source.style.visibility, selected: null, loaded: false };
       parent.style.position = 'relative';
       const sidebar = doc.createXULElement('browser');
-      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml');
+      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml?v=0.2.16');
       sidebar.setAttribute('type', 'content');
       sidebar.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:8;min-width:0;';
       const handle = doc.createXULElement('box');
       handle.style.cssText = 'position:absolute;top:0;bottom:0;width:5px;z-index:9;cursor:col-resize;background:transparent;';
       const viewer = doc.createXULElement('browser');
-      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.13'); viewer.setAttribute('type', 'content');
+      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.16'); viewer.setAttribute('type', 'content');
       viewer.style.cssText = 'position:absolute;top:0;bottom:0;right:0;z-index:7;'; viewer.hidden = true;
       binding.sidebar = sidebar; binding.viewer = viewer; binding.handle = handle;
       const init = frame => {
@@ -257,9 +278,13 @@
       const item = this.known.get(binding.key);
       const snapshot = item?.snapshot;
       const reading = snapshot?.reading;
-      this.emitDocument(binding.sidebar, { connected: this.connected, paper: binding.paper, mode: binding.mode, appearance: this.appearance(),
+      const displayPaper = binding.paper && { ...binding.paper, title: String(binding.paper.title || '').replace(/<\/?(?:i|em|strong|b|sub|sup|sc|small)>/gi,'').replace(/&amp;/g,'&') };
+      this.emitDocument(binding.sidebar, { connected: this.connected, paper: displayPaper, mode: binding.mode, appearance: this.appearance(),
         error: binding.error || this.lastError, notice: binding.notice || '', archiveError: item?.archiveError || '', selected: binding.selected,
         key: binding.key, busyChat: snapshot?.busyChat || false, busyReading: snapshot?.busyReading || false,
+        busyReflow: !!snapshot?.busyReflow, reflowAvailable: !!snapshot?.reflowAvailable,
+        autoReflow: Services.prefs.getBoolPref(PREF + 'autoReflow', true),
+        reflow: snapshot?.reflow ? {...snapshot.reflow,plan:undefined} : null,
         annotationStatus: binding.annotationStatus || '', panelCommand: binding.panelCommand || null,
         chat: snapshot?.chat || [], reading: reading ? { status: reading.status, totalBlocks: reading.totalBlocks,
           doneBlocks: reading.doneBlocks, guide: reading.guide, error: reading.error, notes: reading.notes,
@@ -267,11 +292,39 @@
       if (renderReader && binding.mode === 'bilingual') this.safe(() => this.emitReader(binding), binding);
     }
 
+    // Use the currently open PDF. A missing native renderer must leave the
+    // row-by-row bilingual view available, even offline.
+    async tableViews(binding, reading, layout) {
+      if (!reading || layout?.status !== 'ready') return [];
+      const key = [binding.key, reading.id, layout.revision].join(':');
+      if (binding.tables?.key === key) return binding.tables.promise;
+      const promise = (async () => {
+        const tables = root.ZNRTables.detect(reading.blocks, layout);
+        if (!tables.length) return tables;
+        const reader = binding.reader;
+        try {
+          const renderer = reader._internalReader?._primaryView?._pdfRenderer;
+          if (typeof renderer?.renderRegionCrops !== 'function') return tables;
+          for (const page of new Set(tables.map(t => t.page))) {
+            const group = tables.filter(t => t.page === page);
+            const rects = Components.utils.cloneInto(group.map(t=>t.rect), reader._iframeWindow);
+            const images = await renderer.renderRegionCrops(page-1, rects);
+            group.forEach((t,i) => {
+              if (typeof images?.[i] === 'string' && images[i].startsWith('data:image/png;base64,')) t.image = images[i];
+            });
+          }
+        } catch (error) { Zotero.debug('[Nature 精读] 表格以逐行模式显示 ' + String(error)); }
+        return tables;
+      })();
+      binding.tables = { key, promise };
+      return promise;
+    }
+
     async emitReader(binding) {
       const paperKey = binding.key;
       const snapshot = this.known.get(binding.key)?.snapshot;
       const reading = snapshot?.reading;
-      const stamp = JSON.stringify([paperKey, reading?.revision, snapshot?.layout?.revision, snapshot?.layout?.status,
+      const stamp = JSON.stringify([paperKey, reading?.revision, snapshot?.reflow?.revision, snapshot?.reflow?.enabled, snapshot?.reflow?.status, snapshot?.layout?.revision, snapshot?.layout?.status,
         this.annotations.rows.get(paperKey), this.appearance(), binding.annotationStatus, binding.error, binding.navigation, binding.collapsed, this.connected,
         snapshot?.chat, snapshot?.busyChat, this.known.get(paperKey)?.archiveError]);
       if (binding.readerStamp === stamp) return;
@@ -289,11 +342,12 @@
         if (!this.assetCache.has(key) && await IOUtils.exists(font.sourcePath)) this.assetCache.set(key, await Zotero.File.generateDataURI(font.sourcePath, font.format === 'opentype' ? 'font/otf' : 'font/ttf'));
         fonts[font.id] = this.assetCache.get(key) || '';
       }
-      if (!this.bindings.has(binding.reader) || binding.mode !== 'bilingual' || binding.key !== paperKey) return;
+      const tableViews = await this.tableViews(binding, reading, snapshot?.layout);
+      if (this.known.get(paperKey)?.snapshot !== snapshot || !this.bindings.has(binding.reader) || binding.mode !== 'bilingual' || binding.key !== paperKey) return;
       if (binding.readerStamp === stamp) return;
       binding.readerStamp = stamp;
       const key = binding.key;
-      this.emitDocument(binding.viewer, { key, paper: binding.paper, reading, assets, fonts, layout: snapshot?.layout || null,
+      this.emitDocument(binding.viewer, { key, paper: binding.paper, reading, reflow:snapshot?.reflow || null, assets, fonts, tableViews, layout: snapshot?.layout || null,
         appearance: this.appearance(), position: this.known.get(key)?.position || null, annotations: this.annotations.rows.get(key) || [],
         canUndo: this.annotations.data.undo.some(row => row.paperKey === key), annotationStatus: binding.annotationStatus || '', error: binding.error || '',
         navigation: binding.navigation || null, sidebarCollapsed: binding.collapsed, connected: this.connected,
@@ -308,6 +362,11 @@
     async action(binding, message) {
       binding.error = '';
       if (message.action === 'ready') { binding.readerStamp = ''; this.emit(binding); return; }
+      if (message.action === 'auto-reflow' && typeof message.enabled === 'boolean') {
+        Services.prefs.setBoolPref(PREF + 'autoReflow', message.enabled);
+        for (const current of this.bindings.values()) this.emit(current,false);
+        return;
+      }
       if (message.action === 'appearance') {
         const patch = message.appearance || {}, value = this.appearance();
         for (const name of ['overviewExpanded', 'outlineOpen', 'fitWidth', 'showHighlights']) if (typeof patch[name] === 'boolean') value[name] = patch[name];
@@ -377,10 +436,22 @@
       if (message.action === 'retry-layout') { await this.absorb(await this.request('POST', `/paper/${binding.key}/layout`, { retry: true })); return; }
       if (!binding.key) await this.bindDocument(binding);
       const key = binding.key, paper = clone(binding.paper);
+      if (message.action === 'reflow') {
+        if (message.paperKey !== key || !['start','cancel','enable','disable'].includes(message.mode)) return;
+        const item=this.known.get(key), cached=item?.snapshot?.reflow;
+        const local=!this.connected && cached?.plan && ['enable','disable'].includes(message.mode);
+        if (local) item.pendingReflow={contentId:cached.contentId,revision:cached.revision,enabled:message.mode==='enable'};
+        const snapshot=local ? item.snapshot : await this.request('POST', `/paper/${key}/reflow`, {mode:message.mode});
+        await this.absorb(snapshot);
+        if (binding.key===key && message.mode!=='cancel') {
+          binding.mode='bilingual'; this.layout(binding); this.emit(binding);
+        }
+        return;
+      }
       if (message.action === 'generate') {
         binding.notice = '';
         this.bridge();
-        await this.absorb(await this.request('POST', `/paper/${key}/generate`, {}));
+        await this.absorb(await this.request('POST', `/paper/${key}/generate`, {autoReflow:Services.prefs.getBoolPref(PREF + 'autoReflow',true)}));
         binding.mode = 'bilingual'; this.layout(binding); this.emit(binding); return;
       }
       if (message.action === 'cancel') { await this.absorb(await this.request('POST', `/paper/${key}/cancel`, { kind: message.kind })); return; }
@@ -447,9 +518,12 @@
           this.lastError = '';
           const active = new Set([...this.bindings.values()].filter(binding => (!binding.collapsed || binding.mode === 'bilingual') && this.activeReader(binding.reader._window) === binding.reader).map(binding => binding.key));
           for (const item of [...this.known.values()]) {
-            if (!item.refresh && !item.busyChat && !item.busyReading && !active.has(item.key)) continue;
+            if (!item.refresh && !item.pendingReflow && !item.busyChat && !item.busyReading && !item.busyReflow && !active.has(item.key)) continue;
             try {
-              const snapshot = await this.request('GET', `/paper/${item.key}?revision=${item.refresh ? -1 : item.remoteRevision}`);
+              const pending=item.pendingReflow;
+              const snapshot = pending
+                ? await this.request('POST', `/paper/${item.key}/reflow`, {...pending,mode:pending.enabled?'enable':'disable'})
+                : await this.request('GET', `/paper/${item.key}?revision=${item.refresh ? -1 : item.remoteRevision}`);
               if (!snapshot.unchanged) await this.absorb(snapshot);
             } catch (error) {
               const bound = [...this.bindings.values()].filter(binding => binding.key === item.key);
@@ -468,10 +542,16 @@
           }
           this.emit(binding);
         }
-        const status = { version: '0.2.13', connected: this.connected, documents: this.known.size, readers: this.bindings.size,
+        const status = { version: '0.2.16', connected: this.connected, documents: this.known.size, readers: this.bindings.size,
           lastError: this.lastError, layout: [...this.bindings.values()].map(binding => {
             const box = binding.sidebar.getBoundingClientRect(); return { width: box.width, height: box.height, x: box.x, y: box.y,
+              reflowReady: !!this.known.get(binding.key)?.snapshot?.reflowAvailable && !!binding.sidebar.contentDocument?.getElementById('start-reflow'),
+              sidebarContentHeight: Math.round(binding.sidebar.contentDocument?.getElementById('tab-body')?.getBoundingClientRect().height || 0),
+              sidebarHeaderHeight: Math.round(binding.sidebar.contentDocument?.querySelector('.tabs')?.getBoundingClientRect().top || 0),
               panelReady: binding.sidebar.contentDocument?.documentElement?.getAttribute('data-panel-ready'),
+              readingReady: binding.viewer.contentDocument?.documentElement?.getAttribute('data-reader-ready'),
+              tables: binding.viewer.contentDocument?.querySelectorAll('.recovered-table').length || 0,
+              tableImages: binding.viewer.contentDocument?.querySelectorAll('.table-scroll img').length || 0,
               sent: binding.sidebar.contentDocument?.documentElement?.getAttribute('data-last-action'),
               received: binding.lastAction || '', click: binding.lastClick || '', eventDocument: binding.eventDocument || '' };
           }), updatedAt: new Date().toISOString() };

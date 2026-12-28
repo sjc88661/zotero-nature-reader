@@ -19,6 +19,7 @@ async function startup({ rootURI }) {
   Services.scriptloader.loadSubScriptWithOptions(rootURI + 'content/selection-text.js', { target: scope, charset: 'UTF-8', ignoreCache: true });
   Services.scriptloader.loadSubScriptWithOptions(rootURI + 'content/sentence-alignment.js', { target: scope, charset: 'UTF-8', ignoreCache: true });
   Services.scriptloader.loadSubScriptWithOptions(rootURI + 'content/annotations.js', { target: scope, charset: 'UTF-8', ignoreCache: true });
+  Services.scriptloader.loadSubScriptWithOptions(rootURI + 'content/table-regions.js', { target: scope, charset: 'UTF-8', ignoreCache: true });
   Services.scriptloader.loadSubScriptWithOptions(rootURI + 'content/runtime.js', { target: scope, charset: 'UTF-8', ignoreCache: true });
   runtime = new scope.ZNRRuntime();
   await runtime.start();

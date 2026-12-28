@@ -1,5 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
+let prefixes = new Map(), viewCaptions = new Map();
 let state = {}, signature = '', readingId = '', expandedGroups = new Set(), lastNavigation = '', positionTimer;
 let appearance = { fontSize: 20, fontFamily: 'source', chineseFont: 'sans', paperWidth: 1280, fitWidth: true, outlineOpen: false, theme: 'system', showHighlights: true };
 const nodes = new Map(), groups = new Map(), loadedFonts = new Map();
@@ -55,7 +56,8 @@ function paintText(node, block, language, sourceOffset = 0, sourceEnd = block[la
     const quote = h[language]; if (!quote || text.indexOf(quote) < 0) return [];
     const start = text.indexOf(quote); return [{ start, end: start + quote.length, tone: categoryTone(h.category) }];
   });
-  const boundaries = [...new Set([sourceOffset, sourceEnd, ...[...runs, ...annotations, ...highlights].flatMap(r => [r.start, r.end])])].filter(n => Number.isInteger(n) && n >= sourceOffset && n <= sourceEnd).sort((a, b) => a - b);
+  const prefix = language === 'original' && prefixes.get(block.id);
+  const boundaries = [...new Set([sourceOffset, sourceEnd, prefix?.end, ...[...runs, ...annotations, ...highlights].flatMap(r => [r.start, r.end])])].filter(n => Number.isInteger(n) && n >= sourceOffset && n <= sourceEnd).sort((a, b) => a - b);
   for (let i = 0; i < boundaries.length - 1; i++) {
     const start = boundaries[i], end = boundaries[i + 1]; if (end <= start) continue;
     const run = runs.find(r => r.start <= start && r.end >= end), marked = annotations.filter(r => r.start < end && r.end > start), emphasis = highlights.find(r => r.start < end && r.end > start);
@@ -66,6 +68,10 @@ function paintText(node, block, language, sourceOffset = 0, sourceEnd = block[la
       else if (run.size && layout.baseSize && Math.abs(run.size / layout.baseSize - 1) > .12) span.style.fontSize = Math.max(.72, Math.min(1.5, run.size / layout.baseSize)) + 'em';
       if (run.fontId && /^[a-zA-Z0-9_-]+$/.test(run.fontId)) { span.classList.add('pdf-run'); span.style.setProperty('--source-face', `var(--pdf-${run.fontId}, var(--serif))`); }
     }
+    if (prefix && end <= prefix.end) {
+      span.classList.add('section-prefix');
+      if (end === prefix.end) span.classList.add('prefix-end');
+    }
     if (emphasis) { span.classList.add('reading-emphasis'); span.dataset.tone = emphasis.tone; }
     if (marked.length) { span.classList.add('user-highlight'); span.dataset.annotationKeys = marked.map(a => a.key).join(','); span.style.setProperty('--mark-color', marked[0].color); span.title = '点击编辑高亮与批注'; }
     node.append(span);
@@ -73,7 +79,7 @@ function paintText(node, block, language, sourceOffset = 0, sourceEnd = block[la
 }
 function blockArticle(block, isTitle = false, compact = false) {
   const annotations = (state.annotations || []).filter(a => a.segments.some(s => s.blockId === block.id) || a.paragraphRefs?.includes(block.id));
-  const stamp = JSON.stringify([block, state.layout?.revision, state.reading.guide?.highlights?.filter(h => h.blockId === block.id), annotations, !!state.assets?.[block.asset], isTitle, compact]);
+  const stamp = JSON.stringify([block, prefixes.get(block.id), state.layout?.revision, state.layout?.status, state.reading.guide?.highlights?.filter(h => h.blockId === block.id), annotations, !!state.assets?.[block.asset], isTitle, compact]);
   const cached = nodes.get(block.id); if (cached?.stamp === stamp) return cached.node;
   const article = ZNR.element('article', undefined, 'source-block reading-anchor ' + block.type + (isTitle ? ' paper-title-block' : '') + (compact ? ' compact-fragment' : ''));
   article.id = 'source-' + block.id; article.dataset.id = block.id; article.dataset.page = block.page;
@@ -101,30 +107,37 @@ function blockArticle(block, isTitle = false, compact = false) {
 function continuationArticle(blocks) {
   const key='continuation:'+blocks[0].id, ids=new Set(blocks.map(b=>b.id));
   const annotations=(state.annotations||[]).filter(a=>(a.segments||[]).some(s=>ids.has(s.blockId))||a.paragraphRefs?.some(id=>ids.has(id)));
-  const stamp=JSON.stringify([blocks,state.layout?.revision,annotations,state.reading.guide?.highlights]);
+  const stamp=JSON.stringify([blocks,prefixes.get(blocks[0].id),state.layout?.revision,state.layout?.status,annotations,state.reading.guide?.highlights]);
   const cached=nodes.get(key);if(cached?.stamp===stamp)return cached.node;
   const article=ZNR.element('article',undefined,'source-block reading-anchor continuation-paragraph');article.id='source-'+blocks[0].id;article.dataset.id=blocks[0].id;article.dataset.page=blocks[0].page;
   const meta=ZNR.element('div',undefined,'block-meta');for(const block of blocks)meta.append(sourceButton(block,true));article.append(meta);
+  const isHeading=blocks[0].type==='heading';
+  if (isHeading) article.classList.add('heading');
   const translationSpans=ZNRLayout.translationSpans(blocks);
-  for(const language of ['original','translation']){
-    const paragraph=ZNR.element('div',undefined,'continuation-'+language);let previous='';
-    for(const [index,block] of blocks.entries()){
-      const text=block[language]||'';let ranges=language==='translation'?ZNRLayout.displayRanges(translationSpans[index]):[{start:0,end:text.length}];
+  for(const chunk of ZNRReaderPlan.chunks(blocks,translationSpans)) for(const language of ['original','translation']){
+    const paragraph=ZNR.element(isHeading && language==='original'?'h2':'div',undefined,'continuation-'+language);let previous='';
+    for (const {block,index,start,end} of chunk) {
+      const text=block[language]||'';
+      const whole=start[language]===0 && end[language]===text.length;
+      let ranges=language==='translation' && whole ? ZNRLayout.displayRanges(translationSpans[index])
+        : [{start:start[language],end:end[language]}];
       // An existing annotation on legacy commentary takes precedence over folding.
-      if(annotations.some(a=>(a.segments||[]).some(s=>s.blockId===block.id&&s.language===language&&ranges.reduce((n,r)=>n+Math.max(0,Math.min(r.end,s.end)-Math.max(r.start,s.start)),0)<s.end-s.start)))ranges=[{start:0,end:text.length}];
+      if(whole && annotations.some(a=>(a.segments||[]).some(s=>s.blockId===block.id&&s.language===language&&ranges.reduce((n,r)=>n+Math.max(0,Math.min(r.end,s.end)-Math.max(r.start,s.start)),0)<s.end-s.start)))ranges=[{start:0,end:text.length}];
       const visible=ranges.map(r=>text.slice(r.start,r.end)).join('');
-      if(index)paragraph.append(document.createTextNode(ZNRLayout.separator(previous,visible,language)));
+      if(previous && visible)paragraph.append(document.createTextNode(ZNRLayout.separator(previous,visible,language)));
       for(const range of ranges){
         const part=ZNR.element('span',undefined,'source-part '+language);part.dataset.sourceId=block.id;part.dataset.page=block.page;part.dataset.language=language;part.dataset.sourceOffset=String(range.start);part.dataset.sourceEnd=String(range.end);
-        if(language==='original'&&index){part.id='source-'+block.id;part.dataset.id=block.id;}
+        if(language==='original'&&index&&range.start===0){part.id='source-'+block.id;part.dataset.id=block.id;}
         paintText(part,block,language,range.start,range.end);paragraph.append(part);
       }
       previous=visible;
     }
     article.append(paragraph);
   }
-  const sources=ZNR.element('div',undefined,'continuation-sources');sources.append(ZNR.element('span','原文续段','muted small'));
-  for(const block of blocks)sources.append(sourceButton(block));article.append(sources);
+  if (!isHeading && blocks.length>1) {
+    const sources=ZNR.element('div',undefined,'continuation-sources');sources.append(ZNR.element('span','原文续段','muted small'));
+    for(const block of blocks)sources.append(sourceButton(block));article.append(sources);
+  }
   const legacyNotes=translationSpans.flatMap((span,index)=>span.notes.map(note=>`${blocks[index].id}：${note}`));
   if(legacyNotes.length){const details=ZNR.element('details',undefined,'fragment-group');details.append(ZNR.element('summary','原译文的断栏说明（已折叠）'));for(const note of legacyNotes)details.append(ZNR.element('p',note,'muted small'));article.append(details);}
   for(const annotation of annotations.filter(a=>a.paragraphRefs?.some(id=>ids.has(id))&&!(a.segments||[]).some(s=>ids.has(s.blockId)))){
@@ -141,7 +154,41 @@ function fragmentGroup(key, blocks, graphic) {
     group.append(summary, ZNR.element('div', undefined, 'fragment-list')); groups.set(key, group);
     group.addEventListener('toggle', () => { if (group.open) expandedGroups.add(key); else expandedGroups.delete(key); queuePosition(); });
   }
+  if (!authors) group.firstElementChild.lastElementChild.textContent = `${blocks.length} 条 · 点击展开`;
   reconcile(group.lastElementChild, blocks.map(block => blockArticle(block, false, true))); return group;
+}
+function tableArticle(table, byId) {
+  const caption = byId.get(table.captionId), asset = byId.get(table.assetId);
+  const wrapper = ZNR.element('section', undefined, 'recovered-table');
+  if (asset) {
+    wrapper.id='source-'+asset.id; wrapper.dataset.id=asset.id; wrapper.dataset.page=asset.page;
+    wrapper.classList.add('reading-anchor');
+  }
+  wrapper.append(blockArticle(caption));
+  const toolbar = ZNR.element('div', undefined, 'table-actions');
+  const rows = fragmentGroup('table-'+caption.id, table.ids.map(id=>byId.get(id)), true);
+  rows.firstElementChild.firstElementChild.textContent='表格原文与译文';
+  toolbar.append(sourceButton(caption));
+  if (asset?.readingNote?.text) {
+    const old=ZNR.element('button','查看原有截图和解读','text-button');
+    old.addEventListener('click',()=>ZNRTools.openFigure(asset,old)); toolbar.append(old);
+  }
+  wrapper.append(toolbar);
+  if (table.image) {
+    const scroller=ZNR.element('div',undefined,'table-scroll');
+    const image=ZNR.element('img'), toggle=ZNR.element('button','放大表格','text-button');
+    image.alt=caption.translation || caption.original; image.src=table.image;
+    const zoom=()=>{
+      const enlarged=scroller.classList.toggle('enlarged');
+      toggle.textContent=enlarged?'适应宽度':'放大表格';
+      toggle.setAttribute('aria-pressed',String(enlarged));
+    };
+    toggle.addEventListener('click',zoom); image.addEventListener('click',zoom);
+    image.addEventListener('error',()=>{ scroller.hidden=true; toggle.hidden=true; rows.open=true; });
+    toolbar.append(toggle); scroller.append(image); wrapper.append(scroller);
+  } else rows.open=true;
+  wrapper.append(rows);
+  return wrapper;
 }
 async function installFonts(next) {
   for (const font of next.layout?.fonts || []) {
@@ -159,28 +206,48 @@ function render(next) {
   const savedSelection = !changedPaper ? ZNRTools.capture() : null;
   state = next; applyAppearance(next.appearance || {});
   if (changedPaper) { nodes.clear(); groups.clear(); expandedGroups = new Set(next.position?.expandedGroups || []); ZNRTools.reset(); signature = ''; }
-  ZNRTools.update(next);
   const reading = next.reading; readingId = reading?.id || '';
   $('toggle-sidebar').setAttribute('aria-pressed', String(!next.sidebarCollapsed));
   if (!reading) {
+    ZNRTools.update(next);
     $('reading-body').replaceChildren(); $('outline').replaceChildren(); $('figure-outline').replaceChildren();
     const empty = ZNR.element('div', undefined, 'reader-empty'); empty.append(ZNR.element('span', 'N', 'empty-symbol'), ZNR.element('h1', '读懂原文，逐段深入'), ZNR.element('p', '点击阅读助手中的“开始精读”，已完成段落与讨论将自动保存到 Obsidian。')); $('reading-body').append(empty); $('reading-status').textContent = ''; return;
   }
   $('reading-status').textContent = reading.status === 'complete' ? '全文已完成' : `${reading.doneBlocks || 0} / ${reading.totalBlocks || 0} 段`;
-  const stamp = JSON.stringify([reading.id, reading.revision, next.layout?.revision, next.layout?.status, next.annotations || [], Object.keys(next.assets || {})]);
+  if (next.reflow?.status==='running') $('reading-status').textContent='正在智能重排…';
+  else if (next.reflow?.enabled && next.reflow.plan?.version===1 && next.reflow.plan.readingId===reading.id) $('reading-status').textContent='智能排版';
+  const stamp = JSON.stringify([reading.id, reading.revision, next.reflow?.enabled, next.reflow?.plan, next.layout?.revision, next.layout?.status, next.annotations || [], Object.keys(next.assets || {})]);
   if (stamp !== signature) {
-    signature = stamp;
-    const plan = ZNRLayout.layoutReading(reading.blocks, state.paper?.title || reading.title, state.paper?.authors, next.layout, reading.flow);
-    const byId = new Map(reading.blocks.map(block => [block.id, block])), captionOwners = new Map();
-    for (const block of reading.blocks) if (block.asset) for (const id of block.captionIds || []) if (byId.get(id)?.type === 'caption') captionOwners.set(id, block.id);
-    const desired = [], toc = [], figures = [], lastOnPage = new Map(); for (const block of reading.blocks) lastOnPage.set(block.page, block.id);
-    if (!plan.titleId) desired.push(ZNR.element('h1', state.paper?.title || reading.title, 'reading-title'));
+    const plan = ZNRReaderPlan.build(reading, next.paper, next.layout, next.tableViews, next.reflow);
+    prefixes = plan.prefixes;
+    viewCaptions = new Map(plan.blocks.filter(b=>b.asset && b.captionIds?.length).map(b=>[b.id,b.captionIds]));
+    const {blocks, byId} = plan, captionOwners = new Map();
+    for (const block of blocks) if (block.asset) for (const id of block.captionIds || []) if (byId.get(id)?.type === 'caption') captionOwners.set(id, block.id);
+    const desired = [], toc = [], figures = [], lastOnPage = new Map(); for (const block of blocks) lastOnPage.set(block.page, block.id);
+    if (!plan.titleId) desired.push(ZNR.element('h1', plan.title, 'reading-title'));
     const addMetadata = () => { if (plan.metadataKey) desired.push(fragmentGroup(plan.metadataKey, plan.groups.get(plan.metadataKey), false)); };
     if (!plan.titleId) addMetadata();
-    for (const block of reading.blocks) {
-      if(plan.continuationOwners.has(block.id)&&plan.continuationOwners.get(block.id)!==block.id)continue;
-      if (!plan.owners.has(block.id) && !captionOwners.has(block.id) && !block.visualParentId) {
-        const article = plan.continuations.has(block.id) ? continuationArticle(plan.continuations.get(block.id)) : blockArticle(block, plan.titleId === block.id);
+    const nav = (block, text, imageSource) => {
+      const link = ZNR.element('button', undefined, imageSource !== undefined ? 'figure-nav-item' : '');
+      if (imageSource) {
+        const image=ZNR.element('img'); image.src=imageSource; image.alt=''; image.loading='lazy'; link.append(image);
+      }
+      link.append(ZNR.element('span',text));
+      link.addEventListener('click', () => { locate(block.id); changeAppearance({ outlineOpen: false }); });
+      (imageSource !== undefined ? figures : toc).push(link);
+    };
+    const suffixes = new Map([...prefixes].filter(([,p])=>p.previous).map(([id,p])=>[p.previous,byId.get(id).original.slice(0,p.end).trim()]));
+    for (const block of blocks) {
+      const continued = plan.continuationOwners.has(block.id) && plan.continuationOwners.get(block.id)!==block.id;
+      const table = plan.tableById.get(block.id);
+      if (table) {
+        const caption = byId.get(table.captionId);
+        desired.push(tableArticle(table,byId));
+        nav(block,caption.translation || caption.original,table.image || '');
+      } else if (!continued && !plan.owners.has(block.id) && !captionOwners.has(block.id) && !block.visualParentId) {
+        const parts=plan.continuations.get(block.id) ||
+          (block.id!==plan.titleId && ZNRReaderPlan.pairedBreaks(block).length ? [block] : null);
+        const article = parts ? continuationArticle(parts) : blockArticle(block, plan.titleId === block.id);
         desired.push(article);
         if (block.id === plan.titleId) addMetadata();
         for (const id of block.captionIds || []) if (byId.get(id)?.type === 'caption') {
@@ -188,13 +255,21 @@ function render(next) {
           for (const previous of [...article.children]) if (previous.id === caption.id && previous !== caption) previous.remove();
           if (caption.parentElement !== article) article.append(caption);
         }
-        const graphics = plan.groups.get('graphic-' + block.id); if (graphics) desired.push(fragmentGroup('graphic-' + block.id, graphics, true));
-        if (block.type === 'heading' && block.id !== plan.titleId) { const link = ZNR.element('button', block.translation || block.original); link.addEventListener('click', () => { locate(block.id); changeAppearance({ outlineOpen: false }); }); toc.push(link); }
+        if (block.type === 'heading' && block.id !== plan.titleId) {
+          const name = suffixes.has(block.id) ? block.original+' '+suffixes.get(block.id)
+            : (parts||[block]).map(b=>b.translation||b.original).join(' ');
+          nav(block,name);
+        }
+        const prefix=prefixes.get(block.id);
+        if (prefix && !prefix.previous) nav(block,block.original.slice(0,prefix.end).trim());
         if (block.asset) {
-          const link = ZNR.element('button', undefined, 'figure-nav-item'), image = ZNR.element('img'); image.src = state.assets?.[block.asset] || ''; image.alt = ''; image.loading = 'lazy';
-          const caption = byId.get(block.captionIds?.[0]); link.append(image, ZNR.element('span', caption?.translation || caption?.original || `第 ${block.page} 页图表`)); link.addEventListener('click', () => { locate(block.id); changeAppearance({ outlineOpen: false }); }); figures.push(link);
+          const caption = byId.get(block.captionIds?.[0]);
+          nav(block,caption?.translation || caption?.original || `第 ${block.page} 页图表`,state.assets?.[block.asset] || '');
         }
       }
+      const graphics = plan.groups.get('graphic-' + block.id);
+      if (graphics) desired.push(fragmentGroup('graphic-' + block.id, graphics, true));
+      // A continued source can be the final block on this page as well.
       if (lastOnPage.get(block.page) === block.id && plan.groups.has('notes-' + block.page)) desired.push(fragmentGroup('notes-' + block.page, plan.groups.get('notes-' + block.page), false));
     }
     reconcile($('reading-body'), desired);
@@ -203,11 +278,18 @@ function render(next) {
     }
     if (!toc.length) for (const page of [...new Set(reading.blocks.map(b => b.page))]) { const block = reading.blocks.find(b => b.page === page), link = ZNR.element('button', `第 ${page} 页`); link.addEventListener('click', () => locate(block.id)); toc.push(link); }
     $('outline').replaceChildren(...toc); $('figure-outline').replaceChildren(...figures);
+    document.documentElement.setAttribute('data-reader-ready','1');
+    signature = stamp;
     restorePosition(savedPosition); ZNRTools.restoreSelection(savedSelection); installFonts(next);
   }
+  // Keep the figure dialog in sync even when only the chat or annotations change.
+  if (next.reflow?.enabled && next.reflow.plan?.captions?.length && viewCaptions.size) {
+    state={...next,reading:{...reading,blocks:reading.blocks.map(b=>viewCaptions.has(b.id) ? {...b,captionIds:viewCaptions.get(b.id)} : b)}};
+  }
+  ZNRTools.update(state);
   if (next.navigation?.id && next.navigation.id !== lastNavigation) {
     lastNavigation = next.navigation.id;
-    const figure=next.navigation.openFigure&&reading.blocks.find(b=>b.id===next.navigation.blockId&&b.asset);
+    const figure=next.navigation.openFigure&&state.reading.blocks.find(b=>b.id===next.navigation.blockId&&b.asset);
     if(figure)ZNRTools.openFigure(figure);else locate(next.navigation.blockId);
   }
 }
