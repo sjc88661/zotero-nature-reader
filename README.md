@@ -4,9 +4,19 @@
 
 全文逐段中英对照、图表并排精读、DSH 文献问答与原生标注，自动归档到“一篇文献一篇笔记”。
 
-[下载安装包](https://github.com/sjc88661/zotero-nature-reader/releases/latest) · [安装指南](docs/INSTALL.md) · [交互演示](#交互演示与宣传素材) · [更新记录](CHANGELOG.md) · [English](README_EN.md)
+[已发布的安装包](https://github.com/sjc88661/zotero-nature-reader/releases/latest) · [安装指南](docs/INSTALL.md) · [交互演示](#交互演示与宣传素材) · [更新记录](CHANGELOG.md) · [English](README_EN.md)
 
 ![全文双语阅读与阅读助手](media/screenshots/01-overview.png)
+
+## 0.2.16 有哪些变化
+
+**侧栏更紧凑。** 只显示一次标题和进度，点击标题可看全文。顶部的「笔记」直接打开 Obsidian，「排版」集中放置重排和连接设置，给问答留出更多空间。
+
+**多栏论文更好读。** 本地先检查页眉页脚、双栏或三栏的阅读顺序和表格区域。全文翻译完成后，智能重排可继续检查标题、断段和图注位置。已有译文可从「排版 → 智能重排」手动处理，打开旧文献不会自动发起重排。
+
+**模型用量由你控制。** 新翻译默认开启自动重排。它会把段落编号、页码、位置、字体特征和中英文短片段分批交给 Harness 当前模型，额外消耗额度。可在开始精读前关闭「排版 → 翻译后自动重排」。已有方案可以随时切回原排版，切换不调用模型，也不改动原 PDF、译文或批注。
+
+![排版菜单和双语正文对照](media/screenshots/06-reflow.png)
 
 ## 可以做什么
 
@@ -23,18 +33,18 @@
 
 ## 安装概览
 
-当前首发版本面向 **Windows**。阅读插件清单适配 Zotero 10–11，开发环境实际验证于 Zotero 10；其他平台未作安装验收。
+当前源码包含阅读插件 **0.2.16**、Harness 配套端 **0.2.15** 和归档桥 **0.3.7**。下方接入脚本面向 Windows，阅读插件清单支持 Zotero 10–11，实际验证于 Zotero 10。
 
 需要：Zotero、Obsidian 笔记库、已配置默认模型的 DeepSeek Harness、Node.js 22.19+、Python 3.11+，以及外部 `nature-reader` / `nature-shared` 技能目录。图像理解取决于当前模型能力。
 
-1. 从 GitHub Releases 下载 `zotero-nature-reader-0.2.13.xpi` 和 `obsidian-literature-bridge-0.3.7.xpi`；两者都安装到 **Zotero**。
+1. 将源码放到固定目录，运行 `npm run build`。将 `dist/` 中的 `zotero-nature-reader-0.2.16.xpi` 和 `obsidian-literature-bridge-0.3.7.xpi` 都安装到 **Zotero**。若 Releases 已有相同版本的安装包，可直接下载。
 2. 在 **工具 → Obsidian 文献笔记** 中选择自己的 Obsidian 库目录；发布版没有预设个人库路径。
-3. 将源码解压到固定目录，运行 `scripts/setup-python.ps1`，准备外部 Nature 技能，再运行 `scripts/install-harness.ps1`，重启 Harness。
+3. 在源码目录运行 `scripts/setup-python.ps1`，准备外部 Nature 技能，再运行 `scripts/install-harness.ps1`，重启 Harness。
 4. 在 Zotero 打开文本型 PDF，点击 **Nature 精读 → 开始精读**。
 
 完整步骤、技能目录结构与故障处理见 [安装指南](docs/INSTALL.md)。这是 Zotero 插件与 DSH 配套端，**不需要安装 Obsidian 插件**；Awesome GPT 仅在需要归档它的讨论或使用其整理功能时另行安装。
 
-从 0.2.9 升级时，请同时更新源码目录中的 Harness 配套端，重新运行接入脚本并完整退出、重新打开 Harness。保留现有缓存和笔记，升级过程复用已有译文。[升级步骤](docs/INSTALL.md#升级到-0213)
+从旧版升级时，请同时更新源码目录中的 Harness 配套端，重新运行接入脚本并完整退出、重新打开 Harness。保留现有缓存和笔记，升级过程复用已有译文。[升级步骤](docs/INSTALL.md#升级到-0216)
 
 ## 交互演示与宣传素材
 
@@ -42,7 +52,7 @@
 node demo/server.mjs
 ```
 
-打开终端输出的本机地址，可体验正式前端的双语视图、图表窗口、选段工具条及提问布局。演示使用本项目原创的虚构文献与示例数值，回答预先编写，不连接模型、Zotero 或真实笔记库。
+打开终端输出的本机地址，点击「排版对比」体验两种排版，也可以试用双语视图、图表窗口、选段工具条和提问。演示使用本项目原创的虚构文献与示例数值，回答预先编写，不连接模型、Zotero 或真实笔记库。
 
 ![阅读指南](media/screenshots/04-guide.png)
 ![Markdown 归档预览](media/screenshots/05-note.png)
@@ -54,10 +64,12 @@ node demo/server.mjs
 ```powershell
 npm test
 npm run test:bridge
+npm run test:service
+npm run test:ui
 npm run build
 ```
 
-构建需要 Windows PowerShell 与 Node.js，两个 XPI 输出到根目录 `dist/`。Python 依赖见 `backend/requirements.txt`；模型、技能和 Python 二进制不随 XPI 分发。
+`test:service` 在本机启动模拟服务，`test:ui` 需要 Chrome 和 Playwright（可用 `PLAYWRIGHT_PATH` 指定模块路径）。Windows 构建使用 PowerShell 和 Node.js。装有 Node.js 和 `python3` 的环境也可运行 `npm run build:portable`，两种构建都将两个 XPI 写入 `dist/`。Harness 配套端仍需单独配置，Python 依赖见 `backend/requirements.txt`。
 
 | 目录 | 内容 |
 |---|---|
@@ -67,7 +79,7 @@ npm run build
 | `demo/` | 可公开运行的虚构文献演示 |
 | `media/` | 宣传截图、分镜与口播 |
 
-## 首版边界
+## 使用限制
 
 文本型 PDF 和典型双栏论文优先；扫描件需先完成 OCR，复杂公式保留原图。坐标不可靠时回退到页级定位。全文与图表解释仍需结合原文核查。当前采用手动安装更新，清单中的回环 HTTPS 更新地址没有部署在线更新服务。
 
