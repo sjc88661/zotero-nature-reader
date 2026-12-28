@@ -63,7 +63,9 @@ async function activateReader(ctx, config, home, server) {
   };
   try {
   const model = new HarnessModel({ ctx, nature, preset: config.agentPreset || 'standard', checkpoint: doc => engine.save(doc) });
-  const python = config.python || path.join(project, '.venv', 'Scripts', 'python.exe');
+  const python = config.python || (process.platform === 'win32'
+    ? path.join(project, '.venv', 'Scripts', 'python.exe')
+    : path.join(project, '.venv', 'bin', 'python'));
   engine = new ReadingEngine({ workRoot: config.workRoot || path.join(project, 'work'), model,
     extract: makeExtractor(python, path.join(project, 'backend', 'extract.py')),
     reorder: makeOrderRepair(python, path.join(project, 'backend', 'reading_order.py')),
@@ -92,7 +94,7 @@ async function activateReader(ctx, config, home, server) {
       const url = new URL(request.url, 'http://' + host);
       if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true, version: VERSION, protocolVersion: PROTOCOL_VERSION, natureSkills: nature.skills.map(skill => skill.name) });
       if (request.method === 'POST' && url.pathname === '/paper/open') return send(response, 200, await engine.open(await bodyOf(request)));
-      const match = url.pathname.match(/^\/paper\/([A-Za-z0-9-]+)(?:\/(generate|chat|cancel|layout))?$/);
+      const match = url.pathname.match(/^\/paper\/([A-Za-z0-9-]+)(?:\/(generate|chat|cancel|layout|reflow))?$/);
       if (match) {
         const [, key, action] = match;
         if (request.method === 'GET' && !action) {
@@ -102,7 +104,8 @@ async function activateReader(ctx, config, home, server) {
         }
         if (request.method === 'POST') {
           const body = await bodyOf(request);
-          if (action === 'generate') return send(response, 202, engine.startReading(key));
+          if (action === 'generate') return send(response, 202, engine.startReading(key,{autoReflow:body.autoReflow!==false}));
+          if (action === 'reflow') return send(response, 202, await engine.reflow(key,body.mode,body));
           if (action === 'layout') return send(response, 202, engine.retryLayout(key));
           if (action === 'chat') return send(response, 202, await engine.ask(key, body));
           if (action === 'cancel' && ['reading', 'chat'].includes(body.kind)) return send(response, 200, engine.cancel(key, body.kind));
