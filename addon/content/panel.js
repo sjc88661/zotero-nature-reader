@@ -4,30 +4,30 @@ let state = {}, sending = false, lastChat = '', lastGuide = '', activeTab = 'cha
 const paperUI = new Map(); let lastKey = '', lastCommand = '';
 function selectTab(tab) {
   activeTab = tab;
-  for (const button of document.querySelectorAll('[data-tab]')) button.classList.toggle('active', button.dataset.tab === tab);
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    button.classList.toggle('active', button.dataset.tab === tab);
+    button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
+  }
   for (const name of ['chat', 'highlights', 'guide']) $(name + '-tab').hidden = name !== tab;
 }
 function renderChat(records) {
   const signature = JSON.stringify(records);
   if (signature === lastChat) return;
   lastChat = signature;
-  if (!records.length) {
-    const welcome = ZNR.element('div', undefined, 'welcome'); welcome.append(ZNR.element('h2', '从一个问题开始'), ZNR.element('p', '选中论文里的文字，或者直接输入问题。讨论会自动保存到这篇文献的 Obsidian 笔记。'));
-    const quick = ZNR.element('div', undefined, 'quick-actions');
-    for (const [label, prompt] of [['总结论文', '请概括这篇文献的核心问题、主要结论和证据，并标注来源。'], ['方法与局限', '请分析本论文的方法、证据强度与主要局限，并标注来源。']]) { const button = ZNR.element('button', label); button.addEventListener('click', () => { $('question').value = prompt; $('question').focus(); }); quick.append(button); }
-    welcome.append(quick); $('messages').replaceChildren(welcome); return;
-  }
+  $('welcome').hidden = !!records.length;
+  $('messages').hidden = !records.length;
+  if (!records.length) { $('messages').replaceChildren(); return; }
   const scroller = $('tab-body'), nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
   const messages = $('messages'); messages.replaceChildren();
   for (const record of records) {
     const user = ZNR.element('article', undefined, 'message user');
     const question=ZNR.element('div', record.question, 'message-body');question.dataset.recordId=record.id;question.dataset.recordRole='user';
     user.append(ZNR.element('div', '我', 'role'), question); messages.append(user);
-    const answer = ZNR.element('article', undefined, 'message assistant'); answer.append(ZNR.element('div', 'NATURE · DSH', 'role'));
+    const answer = ZNR.element('article', undefined, 'message assistant'); answer.append(ZNR.element('div', 'Nature 精读', 'role'));
     const body = ZNR.element('div', undefined, 'message-body'); ZNR.markdown(body, record.answer || (record.status === 'pending' ? '正在准备原文材料…' : '')); answer.append(body);
     if(record.answer){body.dataset.recordId=record.id;body.dataset.recordRole='assistant';}
-    const names = { pending: '已保存问题，正在准备', streaming: '正在回答 · 自动保存中', complete: '已保存至文献笔记', interrupted: '已停止 · 已生成内容保留', error: '生成遇到问题' };
-    answer.append(ZNR.element('div', record.error || names[record.status] || '', 'message-state'));
+    const names = { pending: '已保存问题，正在准备', streaming: '正在回答 · 自动保存中', complete: '', interrupted: '已停止 · 已生成内容保留', error: '生成遇到问题' };
+    if (record.error || names[record.status]) answer.append(ZNR.element('div', record.error || names[record.status], 'message-state'));
     if (['interrupted', 'error'].includes(record.status)) {
       const retry = ZNR.element('button', '重试回答', 'text-button');
       retry.addEventListener('click', () => { sending = true; ZNR.action('chat', { id: record.id, question: record.question, retry: true }); }); answer.append(retry);
@@ -81,58 +81,206 @@ function renderGuide(guide, figureNotes = []) {
     }
   }
 }
+function setStatus(id, text) {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+}
+function setOptions(open, restoreFocus = false) {
+  const panel = $('reflow-controls');
+  panel.hidden = !open;
+  $('open-reflow').setAttribute('aria-expanded', String(open));
+  if (open) {
+    panel.scrollTop = 0;
+    panel.querySelector('input:enabled,button:enabled:not([hidden])')?.focus({ preventScroll:true });
+  } else if (restoreFocus) $('open-reflow').focus({ preventScroll:true });
+}
+function checkTitle() {
+  const title = $('compact-title'), details = $('paper-overview'), trigger = details.querySelector('summary');
+  if (details.open || !title.clientWidth) return;
+  const clipped = title.scrollHeight > title.clientHeight + 1;
+  details.classList.toggle('short-title', !clipped);
+  trigger.tabIndex = clipped ? 0 : -1;
+  trigger.setAttribute('aria-disabled', String(!clipped));
+}
+function resizeQuestion() {
+  const input = $('question');
+  input.style.height = 'auto';
+  input.style.height = input.scrollHeight + 'px';
+}
+function renderProgress(next, reading) {
+  const busy = !!next.busyReading, job = next.reflow || {};
+  const running = next.busyReflow ?? job.status === 'running';
+  const ready = reading?.status === 'complete';
+  const total = reading?.totalBlocks || 0, done = reading?.doneBlocks || 0;
+  const translated = total > 0 && done === total;
+  const missing = reading?.figureNotes?.filter(f => !f.note?.text).length || 0;
+  const canStart = !ready || missing > 0;
+  const error = job.status === 'error' || job.status === 'interrupted';
+  // A completed paper needs no extra row of disabled actions. Its layout
+  // and reading summary are still available via the header.
+  const idle = ready && !canStart && !busy && !running && !error && !!next.connected && !reading.error;
+  document.querySelector('.generation').hidden = idle;
+  const showMenu = running || (!busy && error && translated && !canStart && next.reflowAvailable !== false);
+  $('open-reflow').title = job.hasPlan
+    ? (job.enabled === false ? '正在使用原排版' : '正在使用智能排版') + '，点击切换或设置'
+    : '智能重排与连接设置';
+  $('open-reflow').classList.toggle('is-smart', idle && !!job.hasPlan && job.enabled !== false);
+  const progress = $('progress'), layout = $('reflow-progress');
+  const generate = $('generate'), action = $('show-reflow');
+  generate.hidden = busy || running || !canStart || !next.key;
+  generate.disabled = generate.hidden || !next.connected;
+  generate.textContent = ready && missing ? '补全图解' : reading ? '继续精读' : '开始精读';
+  generate.title = ready && missing ? '补全 ' + missing + ' 张图表解读' : '生成双语全文和精读指南';
+  $('cancel-reading').hidden = !busy;
+  action.hidden = !showMenu;
+  action.textContent = running ? '停止重排' : '查看排版';
+  action.title = running ? '仅停止重排' : '查看智能重排选项';
+  action.dataset.running = String(running);
+  progress.hidden = running || !busy || translated;
+  if (!progress.hidden) {
+    if (total) progress.value = 100 * done / total;
+    else progress.removeAttribute('value');
+  }
+  layout.hidden = !running;
+  if (running && job.total > 0) {
+    layout.max = job.total;
+    layout.value = job.done || 0;
+  } else layout.removeAttribute('value');
+  let label, count = '';
+  if (running) {
+    label = job.total ? '重排中 · ' + (job.done || 0) + ' / ' + job.total : '准备重排';
+  } else if (busy) {
+    label = !total ? '解析中' : !translated ? '精读中' : reading.guide ? '正在解读图表' : '正在生成指南';
+    if (total && !translated) count = done + ' / ' + total + ' 段';
+  } else if (!next.connected) label = 'Harness 未连接';
+  else if (!next.key) label = '等待打开文献';
+  else if (error && translated) label = job.status === 'error' ? '重排失败' : '重排已停止';
+  else if (ready && missing) label = '待补全 ' + missing + ' 张图解';
+  else if (ready) label = job.hasPlan ? (job.enabled === false ? '原排版' : '智能排版') : '精读已完成';
+  else if (translated) label = '全文已翻译';
+  else if (reading) label = total ? '已完成 ' + done + ' / ' + total + ' 段' : '精读已暂停';
+  else label = next.autoReflow !== false && next.reflowAvailable !== false ? '自动重排另计额度' : '双语全文与指南';
+  setStatus('compact-status',label);
+  setStatus('progress-label',count);
+  $('progress-label').hidden = !count;
+  $('compact-status').classList.toggle('in-progress',busy || running);
+  $('generation-note').hidden = !reading?.error || busy || running;
+  setStatus('generation-note',reading?.error || '');
+  const start = $('start-reflow'), auto = $('auto-reflow'), available = next.reflowAvailable !== false;
+  auto.checked = next.autoReflow !== false;
+  auto.disabled = !available || busy;
+  auto.title = busy ? '当前精读结束后可以修改' : '下次开始精读时生效';
+  start.hidden = running || busy || !translated;
+  start.textContent = job.hasPlan ? '重新排版' : '智能重排';
+  start.disabled = running || !next.key || !translated || !available || !next.connected || busy;
+  $('cancel-reflow').hidden = !running;
+  $('switch-reflow').hidden = !job.hasPlan || running;
+  const enabled = job.hasPlan && job.enabled !== false;
+  $('switch-reflow').textContent = enabled ? '切换到原排版' : '切换到智能版';
+  const current = enabled ? '智能版' : '原排版';
+  let status = '';
+  if (running) status = '正在智能重排…';
+  else if (error) status = (job.status === 'error' ? '重排失败' : '重排已停止') + '，保留' + current + '。' + (job.error || '');
+  else if (job.status === 'complete' || job.hasPlan) {
+    status = job.hasPlan ? '使用' + current : '已检查，保留原排版';
+    if (job.changes) status += ' · 调整 ' + job.changes + ' 处';
+    if (job.skipped) status += ' · 跳过 ' + job.skipped + ' 处';
+  }
+  let hint = '';
+  if (!available) hint = '当前后端版本不支持重排，请更新精读服务。';
+  else if (!next.connected) hint = '连接 Harness 后可以重排。';
+  else if (!running && busy) hint = '精读结束后可手动重排。';
+  else if (!translated) hint = '全文译完后可重排。';
+  if (idle && !status) status = '精读已完成';
+  setStatus('reflow-status',[status,hint].filter(Boolean).join(' '));
+}
 function render(next) {
   const key = next.key || '';
   if (key !== lastKey) {
+    setOptions(false);
+    $('paper-overview').open = false;
     ZNRPanelSelection.reset();
     if (lastKey) paperUI.set(lastKey, { draft: $('question').value, tab: activeTab, scroll: $('tab-body').scrollTop });
     const saved = paperUI.get(key); $('question').value = saved?.draft || ''; selectTab(saved?.tab || 'chat');
+    resizeQuestion();
     $('tab-body').scrollTop = saved?.scroll || 0; lastChat = ''; lastGuide = ''; lastCommand = ''; lastKey = key;
   }
   state = next; sending = false;
   ZNR.theme(next.appearance?.theme || 'system');
-  $('paper-title').textContent = next.paper?.title || '请打开一篇 PDF 文献';
-  $('compact-title').textContent = next.paper?.title || '请打开一篇 PDF 文献';
-  $('compact-title').title = next.paper?.title || '';
-  $('paper-overview').open = !!next.appearance?.overviewExpanded;
-  $('connection').textContent = next.connected ? 'Harness 已连接' : '等待 Harness'; $('connection-dot').classList.toggle('connected', !!next.connected);
+  const title = next.paper?.title || '请打开一篇 PDF 文献';
+  const changedTitle = title !== $('compact-title').textContent;
+  setStatus('compact-title',title);
+  if (changedTitle) window.requestAnimationFrame(checkTitle);
+  $('compact-title').title = title;
+  $('open-note').disabled = !next.key;
+  const connection = next.connected ? 'Harness 已连接' : 'Harness 未连接';
+  setStatus('connection',connection);
+  $('connection-dot').classList.toggle('connected', !!next.connected);
+  $('connection-dot').title = connection;
+  $('connection-dot').setAttribute('aria-label', connection);
   $('error').hidden = !next.error; $('error').textContent = next.error || '';
   $('source-notice').hidden = !next.notice; $('source-notice').textContent = next.notice || '';
   $('archive-error').hidden = !next.archiveError; $('archive-error').textContent = next.archiveError ? '已保存在本地待归档：' + next.archiveError : '';
-  $('archive-status').textContent = next.archiveError ? '待同步 · 记录已在本地保留' : next.annotationStatus || '内容自动保存到 Obsidian';
-  $('mode-pdf').classList.toggle('active', next.mode === 'pdf'); $('mode-bilingual').classList.toggle('active', next.mode === 'bilingual');
-  const reading = next.reading, done = reading?.doneBlocks || 0, total = reading?.totalBlocks || 0;
-  const missingFigures = reading?.figureNotes?.filter(f => !f.note?.text).length || 0;
-  $('compact-status').textContent = next.busyReading ? `精读中 · ${done} / ${total} 段` : reading?.status === 'complete' ? '精读已完成 · 展开操作' : next.connected ? '展开文献信息与精读操作' : '等待 Harness · 展开设置';
-  $('generate').textContent = next.busyReading ? '正在精读…' : reading?.status === 'complete' ? missingFigures ? `补全 ${missingFigures} 张图表解读` : '精读已完成' : reading ? '继续精读' : '开始精读';
-  $('generate').disabled = !next.connected || !!next.busyReading || reading?.status === 'complete' && !missingFigures;
-  $('cancel-reading').hidden = !next.busyReading; $('progress').value = total ? done / total * 100 : 0;
-  $('progress-label').textContent = total ? `${done} / ${total} 段` : reading?.status === 'extracting' ? '正在解析原文' : '全文双语 · 阅读指南';
-  $('generation-note').textContent = reading?.error || (next.busyReading ? (total && done === total ? reading?.guide ? '正文和指南已保留，正在补充图表解读…' : '正文已保存，正在生成精读指南…' : '已完成段落持续保存到 Obsidian。') : reading?.status === 'complete' ? '全文、指南与阅读重点已保存。' : '首次点击生成，之后自动读取已保存内容。');
-  $('stop-chat').hidden = !next.busyChat; $('send').disabled = !next.connected || !!next.busyChat;
+  setStatus('archive-status',next.archiveError ? '待同步至 Obsidian' : next.annotationStatus || '自动保存至 Obsidian');
+  for (const mode of ['pdf','bilingual']) {
+    $('mode-' + mode).setAttribute('aria-pressed',String(next.mode === mode));
+  }
+  const reading = next.reading;
+  renderProgress(next,reading);
+  $('stop-chat').hidden = !next.busyChat;
+  $('send').hidden = !!next.busyChat;
+  $('send').disabled = !next.connected || !!next.busyChat;
   $('selection').hidden = !next.selected; $('selection-text').textContent = next.selected?.text?.slice(0, 240) || '';
   renderChat(next.chat || []); renderGuide(reading?.guide || null, reading?.figureNotes || []);
   if (next.panelCommand?.id && next.panelCommand.id !== lastCommand) {
     lastCommand = next.panelCommand.id; selectTab(next.panelCommand.tab || 'chat');
     if (next.panelCommand.prompt) $('question').value = next.panelCommand.prompt;
+    resizeQuestion();
     if (next.panelCommand.focus) $('question').focus();
   }
 }
 document.addEventListener('znr-state', event => { try { render(JSON.parse(event.detail)); } catch (error) { $('error').hidden = false; $('error').textContent = String(error); } });
 ZNRPanelSelection.init(()=>state);
-$('paper-overview').addEventListener('toggle', () => {
-  const value = $('paper-overview').open;
-  if (value === !!state.appearance?.overviewExpanded) return;
-  state.appearance = { ...state.appearance, overviewExpanded: value };
-  ZNR.action('appearance', { appearance: { overviewExpanded: value } });
+$('open-reflow').addEventListener('click', () => setOptions($('reflow-controls').hidden));
+$('show-reflow').addEventListener('click', () => {
+  if ($('show-reflow').dataset.running === 'true') reflowAction('cancel');
+  else setOptions(true);
 });
+document.addEventListener('click', event => {
+  if (!$('reflow-controls').hidden && !event.target.closest('#reflow-controls,#open-reflow,#show-reflow')) setOptions(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('reflow-controls').hidden) {
+    event.preventDefault(); setOptions(false, true);
+  }
+});
+document.addEventListener('focusin', event => {
+  if (!$('reflow-controls').hidden && !event.target.closest('#reflow-controls,#open-reflow,#show-reflow')) setOptions(false);
+});
+window.addEventListener('blur', () => setOptions(false));
+$('paper-overview').addEventListener('click',event=>{
+  if ($('paper-overview').classList.contains('short-title')) event.preventDefault();
+});
+$('paper-overview').addEventListener('toggle',checkTitle);
+window.addEventListener('resize', ()=>{ resizeQuestion(); checkTitle(); });
+document.fonts.ready.then(checkTitle);
+$('question').addEventListener('input', resizeQuestion);
 for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => selectTab(button.dataset.tab));
-for (const button of document.querySelectorAll('[data-prompt]')) button.addEventListener('click', () => { $('question').value = button.dataset.prompt; $('question').focus(); });
+for (const button of document.querySelectorAll('[data-prompt]')) button.addEventListener('click', () => { $('question').value = button.dataset.prompt; resizeQuestion(); $('question').focus(); });
 for (const [id, action, data] of [['reconnect','reconnect',{}],['collapse','collapse',{}],['settings','settings',{}],['open-note','open-note',{}],['generate','generate',{}],['cancel-reading','cancel',{kind:'reading'}],['stop-chat','cancel',{kind:'chat'}],['mode-pdf','mode',{mode:'pdf'}],['mode-bilingual','mode',{mode:'bilingual'}],['clear-selection','selection',{selection:null}]]) $(id).addEventListener('click', () => ZNR.action(action, data));
+$('auto-reflow').addEventListener('change', event => ZNR.action('auto-reflow', { enabled: event.target.checked }));
+function reflowAction(mode) {
+  if (!state.key) return;
+  setOptions(false, true);
+  ZNR.action('reflow', { mode, paperKey: state.key });
+}
+$('start-reflow').addEventListener('click', () => reflowAction('start'));
+$('cancel-reflow').addEventListener('click', () => reflowAction('cancel'));
+$('switch-reflow').addEventListener('click', () => reflowAction(state.reflow?.enabled === false ? 'enable' : 'disable'));
 $('chat-form').addEventListener('submit', event => {
   event.preventDefault(); const question = $('question').value.trim();
   if (!question || sending || state.busyChat) return;
-  sending = true; $('send').disabled = true; $('question').value = ''; selectTab('chat'); ZNR.action('chat', { question });
+  sending = true; $('send').disabled = true; $('question').value = ''; resizeQuestion(); selectTab('chat'); ZNR.action('chat', { question });
 });
 $('question').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('chat-form').requestSubmit(); } });
 document.addEventListener('DOMContentLoaded', () => ZNR.action('ready'));

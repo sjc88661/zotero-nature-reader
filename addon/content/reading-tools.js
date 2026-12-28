@@ -96,6 +96,7 @@ window.ZNRTools = (() => {
   function update(next) {
     if($('figure-viewer').open&&figure){
       figure=next.reading?.blocks.find(b=>b.id===figure.id)||figure;
+      updateFigureTitle(figure,next);
       renderFigureContent(next);
       ZNRFigureChat.render(next);
       $('figure-undo').hidden = !next.canUndo;
@@ -188,6 +189,13 @@ window.ZNRTools = (() => {
     if(!figureViewKey)return;tabPositions[figureTab]=$('figure-captions').scrollTop;
     figureViews.set(figureViewKey,{tab:figureTab,positions:{...tabPositions},zoomMode,scale,top:$('figure-stage').scrollTop,left:$('figure-stage').scrollLeft});
   }
+  function updateFigureTitle(block,state) {
+    const title = (block.captionIds || []).map(id => state.reading.blocks.find(b => b.id === id)?.original || '').join(' ');
+    const translated=(block.captionIds||[]).map(id=>state.reading.blocks.find(b=>b.id===id)?.translation||'').find(Boolean);
+    $('figure-title').textContent = translated?.split('。')[0] || title.split(/\s+/).slice(0,12).join(' ') || '完整图表';
+    $('figure-label').textContent = `${block.id} · 原文第 ${block.page} 页`; $('figure-paper').textContent=state.paper?.title||'';
+    $('figure-image').alt = title || `完整图表 · 第 ${block.page} 页`;
+  }
   async function openFigure(block, button) {
     const state = api.state(); if (!state.assets?.[block.asset]) return;
     if(figureViewKey)rememberFigureView();
@@ -196,15 +204,12 @@ window.ZNRTools = (() => {
     figureViewKey=state.key+':'+block.id; const saved=figureViews.get(figureViewKey);
     ZNRFigureChat.open(block);
     figureNoteStamp=''; tabPositions={note:0,caption:0,chat:0,annotations:0};
-    const title = (block.captionIds || []).map(id => state.reading.blocks.find(b => b.id === id)?.original || '').join(' ');
-    const translated=(block.captionIds||[]).map(id=>state.reading.blocks.find(b=>b.id===id)?.translation||'').find(Boolean);
-    $('figure-title').textContent = translated?.split('。')[0] || title.split(/\s+/).slice(0,12).join(' ') || '完整图表';
-    $('figure-label').textContent = `${block.id} · 原文第 ${block.page} 页`; $('figure-paper').textContent=state.paper?.title||'';
+    updateFigureTitle(block,state);
     $('figure-captions').scrollTop=0; window.getSelection()?.removeAllRanges(); renderFigureContent(state);
     setFigureTab(saved?.tab || (block.readingNote?.text?'note':'caption')); tabPositions=saved?.positions||{note:0,caption:0,chat:0,annotations:0};
     $('figure-captions').scrollTop=tabPositions[figureTab];
     $('figure-save-status').textContent=state.error||state.annotationStatus||'选段与批注自动同步到 Obsidian'; $('figure-undo').hidden=!state.canUndo;
-    const image = $('figure-image'); image.src = state.assets[block.asset]; image.alt = title || `完整图表 · 第 ${block.page} 页`;
+    const image = $('figure-image'); image.src = state.assets[block.asset];
     if(!$('figure-viewer').open)$('figure-viewer').showModal();
     setFigureSplit(state.appearance?.figureSplit||figureSplit);setFigureFont(state.appearance?.figureFontSize||figureFontSize);
     await image.decode().catch(() => {});

@@ -3,22 +3,27 @@
   const PaperMetadata = typeof module !== 'undefined' && module.exports ? require('./paper-metadata.js') : root.PaperMetadata;
   const FLOW_VERSION = 2;
   // Shared logical reading structure; canonical strings and IDs never change.
-  function layoutReading(blocks, title = '', authors = [], layout = {}, confirmedFlow = null) {
+  function layoutReading(blocks, title = '', authors = [], layout = {}, confirmedFlow = null, view = null) {
     layout ||= {};
     const figures = blocks.filter(block => block.asset && ['figure', 'table', 'equation'].includes(block.type));
     const groups = new Map(), owners = new Map();
     const metadata = PaperMetadata.classify(blocks, title, authors);
     const metadataIds = new Set(metadata.ids);
-    let metadataKey = metadata.ids.length ? 'authors-' + (metadata.authorId || metadata.ids[0]) : null;
+    if (view?.titleId) metadata.titleId = view.titleId;
+    for (const id of view?.metadataIds || []) metadataIds.add(id);
+    let metadataKey = metadataIds.size ? 'authors-' + (metadata.authorId || metadataIds.values().next().value) : null;
     const add = (key, block) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(block); owners.set(block.id, key); };
     for (const block of blocks) {
+      if (view?.cellIds.has(block.id)) { owners.set(block.id,'table-cell'); continue; }
+      if (view?.titleId === block.id) continue;
       if (metadataIds.has(block.id)) { add(metadataKey, block); continue; }
+      if (view?.margins.has(block.id)) { add('notes-' + block.page, block); continue; }
       if (!block.original || block.asset || ['heading', 'caption'].includes(block.type)) continue;
       const text = block.original.trim(), box = block.bbox;
       const page = layout.pages?.[block.page];
       const runningHeader = page && box?.length === 4 && box[3] < page.height * .065 && text.length < 180
         && (/^[\p{L}.\s'-]+\bet al\./u.test(text) || /\b\d+\s*\(\d{4}\)\s*\d+[–-]\d+\s*$/.test(text));
-      if (runningHeader) { add('notes-' + block.page, block); continue; }
+      if (!view && runningHeader) { add('notes-' + block.page, block); continue; }
       // Narrow, short fragments beside graphics are labels, not prose. A full
       // column of text and complete sentences remain in the reading flow.
       const fragment = text.length <= 180 && text.split(/\s+/).length <= 24 && !/[.!?。！？]["”']?$/.test(text);
@@ -32,7 +37,7 @@
           const area = figure.bbox;
           const dx = Math.max(area[0] - box[2], box[0] - area[2], 0);
           const dy = Math.max(area[1] - box[3], box[1] - area[3], 0);
-          if (dx <= 165 && dy <= 22 && dx + dy * 4 < distance) { nearest = figure; distance = dx + dy * 4; }
+          if (dx <= (view && text.length > 35 ? 12 : 165) && dy <= 22 && dx + dy * 4 < distance) { nearest = figure; distance = dx + dy * 4; }
         }
       }
       if (nearest) add('graphic-' + nearest.id, block);
@@ -41,7 +46,7 @@
     // PDF boxes are physical fragments. Use actual glyph rows, not overlapping
     // text-box edges or the case/length of the next word, to recognize a join.
     const continuations = new Map(), continuationOwners = new Map();
-    const flow = blocks.filter(b=>!owners.has(b.id)&&!b.asset&&!b.visualParentId&&['paragraph','heading'].includes(b.type));
+    const flow = blocks.filter(b=>!owners.has(b.id)&&b.id!==view?.titleId&&!b.asset&&!b.visualParentId&&['paragraph','heading'].includes(b.type));
     const rowCache = new Map();
     const geometry = block => {
       if (rowCache.has(block.id)) return rowCache.get(block.id);
@@ -83,10 +88,13 @@
         &&gb.first.rect[0]>=ga.last.rect[2]-.5&&gb.first.rect[0]-ga.last.rect[2]<=size*3;
       if(inline)return true;
       const left=a.original?.trimEnd()||'',right=b.original?.trimStart()||'';
+      if (view && /^\d{1,3}\.\s+[A-Z]/.test(right)) return false;
+      if (view && a.page!==b.page && (right.length<3
+          || /=\s*\([\s,]*\)$/.test(left) || !/\p{L}{2}/u.test(left))) return false;
       const abbreviation=/(?:\b[A-Z]|\bet al|\be\.g|\bi\.e|\bFig|\bEq|\bRef)\.$/.test(left);
       if(!right||! /^[\p{L}\p{N}(\[]/u.test(right)||(!abbreviation&&/[.!?。！？][\s\]”"’')]*$/.test(left)))return false;
       const width=bounds[2]-bounds[0];
-      if(width<pa.width*.28||ga.last.rect[2]<bounds[2]-width*.13||gb.first.rect[0]>b.bbox[0]+gb.mapped.baseSize*.65)return false;
+      if(width<pa.width*(view?.threeColumns.has(a.page) ? .245 : .28)||ga.last.rect[2]<bounds[2]-width*.13||gb.first.rect[0]>b.bbox[0]+gb.mapped.baseSize*.65)return false;
       if(a.page===b.page){
         const nextColumn=b.bbox[0]>bounds[2]-1&&center(gb.firstRow)>=center(ga.lastRow)-size;
         const leading=(ga.leading+gb.leading)/2;
@@ -105,7 +113,7 @@
     }
     // The confirmed structure is cached with the reading. It remains usable
     // offline and prevents the UI and archive deriving different groupings.
-    if(confirmedFlow?.version===FLOW_VERSION&&Array.isArray(confirmedFlow.paragraphs)&&Array.isArray(confirmedFlow.folded)){
+    if(!view?.cellIds.size && confirmedFlow?.version===FLOW_VERSION&&Array.isArray(confirmedFlow.paragraphs)&&Array.isArray(confirmedFlow.folded)){
       const byId=new Map(blocks.map(b=>[b.id,b])),seen=new Set();
       const foldedValid=confirmedFlow.folded.every(g=>g&&/^(?:authors-|notes-|graphic-)[a-zA-Z0-9_-]+$/.test(g.key)&&Array.isArray(g.ids)&&g.ids.every(id=>{
         if(!byId.has(id)||seen.has(id))return false;seen.add(id);return true;
