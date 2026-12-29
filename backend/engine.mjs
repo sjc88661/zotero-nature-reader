@@ -12,7 +12,7 @@ const {translated, contentId, currentReflow, runReflow} = await import(
   new URL('./reflow.mjs'+new URL(import.meta.url).search,import.meta.url));
 
 export const PROTOCOL_VERSION = 1;
-export const VERSION = '0.2.15';
+export const VERSION = '0.2.18';
 const clone = value => structuredClone(value);
 const interrupted = new Set(['pending', 'streaming', 'extracting', 'translating']);
 
