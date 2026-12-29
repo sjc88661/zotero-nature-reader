@@ -9,6 +9,7 @@
   control('reflow-cost').textContent='演示仅在本页模拟，不调用模型。正式重排会额外消耗模型额度。';
   function push(){
     const side={...state,reading:{...state.reading,figureNotes:state.reading.blocks.filter(b=>b.asset).map(b=>({blockId:b.id,page:b.page,note:b.readingNote}))},selected};
+    if (state.mode === 'translation') side.paper = {...state.paper, title:state.reading.blocks[0].translation};
     panel.contentDocument.dispatchEvent(new panel.contentWindow.CustomEvent('znr-state',{detail:JSON.stringify(side)}));
     control('connection').textContent='本地演示';
     control('connection-dot').title='本地演示';
@@ -104,7 +105,8 @@
     else if(action==='annotation-edit'){const row=state.annotations.find(r=>r.key===message.key);if(message.remove)state.annotations=state.annotations.filter(r=>r.key!==message.key);else if(row)Object.assign(row,{color:message.color,displayComment:message.comment});push();}
     else if(action==='copy'){await navigator.clipboard.writeText(message.text);toast('已复制');}
     else if(['generate','settings','reconnect'].includes(action)){toast('演示数据已准备好；正式使用请按安装指南连接 Harness。');}
-    else if(action==='mode'){toast('演示使用双语内容；正式插件可切回原 PDF。');}
+    else if(action==='mode' && ['translation','bilingual'].includes(message.mode)){state.mode=message.mode;push();}
+    else if(action==='mode'){toast('演示没有原始 PDF，正式插件可以切回原文。');}
   }
   for(const f of [panel,reader])f.contentDocument.addEventListener('znr-action',e=>handle(JSON.parse(e.detail)).catch(()=>toast('演示操作暂未完成')));
   document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>scene(b.dataset.scene));
