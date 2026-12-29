@@ -5,6 +5,9 @@
   const PREF = 'extensions.zotero.natureReader.';
   const clone = value => root.structuredClone(value);
 
+  const readingMode = mode => mode === 'bilingual' || mode === 'translation';
+  const hasTranslation = reading => !!reading?.blocks?.some(block => block.translation?.trim());
+
   class Runtime {
     constructor() {
       this.win = Zotero.getMainWindow(); this.windows = new Map(); this.bindings = new Map(); this.known = new Map();
@@ -120,7 +123,8 @@
       }
       binding.key = snapshot.key; binding.paper = paper; binding.error = '';
       await this.absorb(snapshot);
-      binding.mode = this.known.get(binding.key)?.mode || 'pdf';
+      const savedMode = this.known.get(binding.key)?.mode;
+      binding.mode = readingMode(savedMode) ? savedMode : 'pdf';
       binding.pdfPath = file; binding.pdfStamp = pdfStamp; binding.nextFileCheck = Date.now() + 15000;
       this.known.get(binding.key).pdfStamp = pdfStamp; await this.saveState();
       this.layout(binding);
@@ -201,13 +205,13 @@
         oldMargin: source.style.marginInlineStart, oldVisibility: source.style.visibility, selected: null, loaded: false };
       parent.style.position = 'relative';
       const sidebar = doc.createXULElement('browser');
-      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml?v=0.2.16');
+      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml?v=0.2.18');
       sidebar.setAttribute('type', 'content');
       sidebar.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:8;min-width:0;';
       const handle = doc.createXULElement('box');
       handle.style.cssText = 'position:absolute;top:0;bottom:0;width:5px;z-index:9;cursor:col-resize;background:transparent;';
       const viewer = doc.createXULElement('browser');
-      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.16'); viewer.setAttribute('type', 'content');
+      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.18'); viewer.setAttribute('type', 'content');
       viewer.style.cssText = 'position:absolute;top:0;bottom:0;right:0;z-index:7;'; viewer.hidden = true;
       binding.sidebar = sidebar; binding.viewer = viewer; binding.handle = handle;
       const init = frame => {
@@ -250,7 +254,7 @@
 
     layout(binding) {
       const viewDocument = binding.viewer.contentDocument;
-      const preservePosition = !binding.viewer.hidden && binding.mode === 'bilingual' && viewDocument?.documentURI?.startsWith('chrome://zotero-nature/');
+      const preservePosition = !binding.viewer.hidden && readingMode(binding.mode) && viewDocument?.documentURI?.startsWith('chrome://zotero-nature/');
       if (preservePosition) viewDocument.dispatchEvent(new viewDocument.defaultView.CustomEvent('znr-before-layout'));
       const item = this.known.get(binding.key);
       if (item && item.mode !== binding.mode) { item.mode = binding.mode; this.safe(() => this.saveState()); }
@@ -263,8 +267,8 @@
       binding.viewer.style.width = Math.max(100, rect.width - width) + 'px'; binding.viewer.style.height = height + 'px';
       binding.viewer.setAttribute('width', String(Math.max(100, Math.round(rect.width - width)))); binding.viewer.setAttribute('height', String(Math.round(height)));
       binding.source.style.marginInlineStart = width + 'px';
-      binding.source.style.visibility = binding.mode === 'bilingual' ? 'hidden' : binding.oldVisibility;
-      binding.viewer.style.left = width + 'px'; binding.viewer.hidden = binding.mode !== 'bilingual';
+      binding.source.style.visibility = readingMode(binding.mode) ? 'hidden' : binding.oldVisibility;
+      binding.viewer.style.left = width + 'px'; binding.viewer.hidden = !readingMode(binding.mode);
       if (preservePosition) viewDocument.dispatchEvent(new viewDocument.defaultView.CustomEvent('znr-after-layout'));
     }
 
@@ -279,6 +283,12 @@
       const snapshot = item?.snapshot;
       const reading = snapshot?.reading;
       const displayPaper = binding.paper && { ...binding.paper, title: String(binding.paper.title || '').replace(/<\/?(?:i|em|strong|b|sub|sup|sc|small)>/gi,'').replace(/&amp;/g,'&') };
+      if (binding.mode === 'translation' && displayPaper?.title) {
+        const title = root.ZNRDisplay?.titleParts(reading?.blocks || [],displayPaper.title) || [];
+        if (title.length && title.every(b=>b.translation?.trim())) {
+          displayPaper.title = title.map(b=>b.translation.trim()).join(' ').replace(/([\u3400-\u9fff]) (?=[\u3400-\u9fff])/g,'$1');
+        }
+      }
       this.emitDocument(binding.sidebar, { connected: this.connected, paper: displayPaper, mode: binding.mode, appearance: this.appearance(),
         error: binding.error || this.lastError, notice: binding.notice || '', archiveError: item?.archiveError || '', selected: binding.selected,
         key: binding.key, busyChat: snapshot?.busyChat || false, busyReading: snapshot?.busyReading || false,
@@ -287,9 +297,9 @@
         reflow: snapshot?.reflow ? {...snapshot.reflow,plan:undefined} : null,
         annotationStatus: binding.annotationStatus || '', panelCommand: binding.panelCommand || null,
         chat: snapshot?.chat || [], reading: reading ? { status: reading.status, totalBlocks: reading.totalBlocks,
-          doneBlocks: reading.doneBlocks, guide: reading.guide, error: reading.error, notes: reading.notes,
+          doneBlocks: reading.doneBlocks, hasTranslation: hasTranslation(reading), guide: reading.guide, error: reading.error, notes: reading.notes,
           figureNotes: reading.blocks.filter(b => b.asset && ['figure', 'table'].includes(b.type)).map(b => ({ blockId: b.id, page: b.page, note: b.readingNote || null })) } : null });
-      if (renderReader && binding.mode === 'bilingual') this.safe(() => this.emitReader(binding), binding);
+      if (renderReader && readingMode(binding.mode)) this.safe(() => this.emitReader(binding), binding);
     }
 
     // Use the currently open PDF. A missing native renderer must leave the
@@ -321,10 +331,10 @@
     }
 
     async emitReader(binding) {
-      const paperKey = binding.key;
+      const paperKey = binding.key, mode = binding.mode;
       const snapshot = this.known.get(binding.key)?.snapshot;
       const reading = snapshot?.reading;
-      const stamp = JSON.stringify([paperKey, reading?.revision, snapshot?.reflow?.revision, snapshot?.reflow?.enabled, snapshot?.reflow?.status, snapshot?.layout?.revision, snapshot?.layout?.status,
+      const stamp = JSON.stringify([paperKey, mode, reading?.revision, snapshot?.reflow?.revision, snapshot?.reflow?.enabled, snapshot?.reflow?.status, snapshot?.layout?.revision, snapshot?.layout?.status,
         this.annotations.rows.get(paperKey), this.appearance(), binding.annotationStatus, binding.error, binding.navigation, binding.collapsed, this.connected,
         snapshot?.chat, snapshot?.busyChat, this.known.get(paperKey)?.archiveError]);
       if (binding.readerStamp === stamp) return;
@@ -343,11 +353,11 @@
         fonts[font.id] = this.assetCache.get(key) || '';
       }
       const tableViews = await this.tableViews(binding, reading, snapshot?.layout);
-      if (this.known.get(paperKey)?.snapshot !== snapshot || !this.bindings.has(binding.reader) || binding.mode !== 'bilingual' || binding.key !== paperKey) return;
+      if (this.known.get(paperKey)?.snapshot !== snapshot || !this.bindings.has(binding.reader) || !readingMode(mode) || binding.mode !== mode || binding.key !== paperKey) return;
       if (binding.readerStamp === stamp) return;
       binding.readerStamp = stamp;
       const key = binding.key;
-      this.emitDocument(binding.viewer, { key, paper: binding.paper, reading, reflow:snapshot?.reflow || null, assets, fonts, tableViews, layout: snapshot?.layout || null,
+      this.emitDocument(binding.viewer, { key, mode, paper: binding.paper, reading, reflow:snapshot?.reflow || null, assets, fonts, tableViews, layout: snapshot?.layout || null,
         appearance: this.appearance(), position: this.known.get(key)?.position || null, annotations: this.annotations.rows.get(key) || [],
         canUndo: this.annotations.data.undo.some(row => row.paperKey === key), annotationStatus: binding.annotationStatus || '', error: binding.error || '',
         navigation: binding.navigation || null, sidebarCollapsed: binding.collapsed, connected: this.connected,
@@ -382,6 +392,7 @@
         return;
       }
       if (message.action === 'position') {
+        if (message.paperKey && message.paperKey !== binding.key) return;
         const item = this.known.get(binding.key), position = message.position;
         if (item && position && Number.isFinite(position.scrollTop) && position.scrollTop >= 0) {
           item.position = { scrollTop: position.scrollTop, blockId: /^[A-Z]\d+$/.test(position.blockId || '') ? position.blockId : '', offset: Number.isFinite(position.offset) ? position.offset : 0,
@@ -399,14 +410,18 @@
       if (message.action === 'annotation-undo') { await this.annotations.undo(binding); return; }
       if (message.action === 'copy') { Components.classes['@mozilla.org/widget/clipboardhelper;1'].getService(Components.interfaces.nsIClipboardHelper).copyString(String(message.text || '')); return; }
       if (message.action === 'locate') {
-        binding.mode = 'bilingual'; binding.navigation = { id: Date.now(), blockId: message.blockId, openFigure: !!message.openFigure };
+        if (!readingMode(binding.mode)) binding.mode = 'bilingual';
+        binding.navigation = { id: Date.now(), blockId: message.blockId, openFigure: !!message.openFigure };
         this.layout(binding); this.emit(binding); return;
       }
       if (message.action === 'reconnect') { await this.bindDocument(binding); return; }
       if (message.action === 'settings') { this.settings(binding.reader._window || this.win); return; }
       if (message.action === 'open-note') { await this.bridge().openNote(binding.reader._window || this.win); return; }
       if (message.action === 'mode') {
-        binding.mode = message.mode === 'bilingual' ? 'bilingual' : 'pdf'; this.layout(binding); this.emit(binding); return;
+        if (message.mode !== 'pdf' && !readingMode(message.mode)) return;
+        if (message.mode === 'translation' && !hasTranslation(this.known.get(binding.key)?.snapshot?.reading)) return;
+        binding.mode = message.mode;
+        this.layout(binding); this.emit(binding); return;
       }
       if (message.action === 'source') {
         const blocks = this.known.get(binding.key)?.snapshot?.reading?.blocks || [];
@@ -444,7 +459,8 @@
         const snapshot=local ? item.snapshot : await this.request('POST', `/paper/${key}/reflow`, {mode:message.mode});
         await this.absorb(snapshot);
         if (binding.key===key && message.mode!=='cancel') {
-          binding.mode='bilingual'; this.layout(binding); this.emit(binding);
+          if (!readingMode(binding.mode)) binding.mode='bilingual';
+          this.layout(binding); this.emit(binding);
         }
         return;
       }
@@ -452,7 +468,8 @@
         binding.notice = '';
         this.bridge();
         await this.absorb(await this.request('POST', `/paper/${key}/generate`, {autoReflow:Services.prefs.getBoolPref(PREF + 'autoReflow',true)}));
-        binding.mode = 'bilingual'; this.layout(binding); this.emit(binding); return;
+        if (!readingMode(binding.mode)) binding.mode = 'bilingual';
+        this.layout(binding); this.emit(binding); return;
       }
       if (message.action === 'cancel') { await this.absorb(await this.request('POST', `/paper/${key}/cancel`, { kind: message.kind })); return; }
       if (message.action === 'chat') {
@@ -516,7 +533,7 @@
           const health = await this.request('GET', '/health');
           if (health.protocolVersion !== 1) throw new Error('Harness 配套插件协议不兼容。');
           this.lastError = '';
-          const active = new Set([...this.bindings.values()].filter(binding => (!binding.collapsed || binding.mode === 'bilingual') && this.activeReader(binding.reader._window) === binding.reader).map(binding => binding.key));
+          const active = new Set([...this.bindings.values()].filter(binding => (!binding.collapsed || readingMode(binding.mode)) && this.activeReader(binding.reader._window) === binding.reader).map(binding => binding.key));
           for (const item of [...this.known.values()]) {
             if (!item.refresh && !item.pendingReflow && !item.busyChat && !item.busyReading && !item.busyReflow && !active.has(item.key)) continue;
             try {
@@ -542,9 +559,10 @@
           }
           this.emit(binding);
         }
-        const status = { version: '0.2.16', connected: this.connected, documents: this.known.size, readers: this.bindings.size,
+        const status = { version: '0.2.18', connected: this.connected, documents: this.known.size, readers: this.bindings.size,
           lastError: this.lastError, layout: [...this.bindings.values()].map(binding => {
             const box = binding.sidebar.getBoundingClientRect(); return { width: box.width, height: box.height, x: box.x, y: box.y,
+              translationReady: !!binding.viewer.contentDocument?.getElementById('translation-only') && !!binding.sidebar.contentDocument?.getElementById('mode-translation'),
               reflowReady: !!this.known.get(binding.key)?.snapshot?.reflowAvailable && !!binding.sidebar.contentDocument?.getElementById('start-reflow'),
               sidebarContentHeight: Math.round(binding.sidebar.contentDocument?.getElementById('tab-body')?.getBoundingClientRect().height || 0),
               sidebarHeaderHeight: Math.round(binding.sidebar.contentDocument?.querySelector('.tabs')?.getBoundingClientRect().top || 0),

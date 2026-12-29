@@ -5,7 +5,7 @@
   // Shared logical reading structure; canonical strings and IDs never change.
   function layoutReading(blocks, title = '', authors = [], layout = {}, confirmedFlow = null, view = null) {
     layout ||= {};
-    const figures = blocks.filter(block => block.asset && ['figure', 'table', 'equation'].includes(block.type));
+    const figures = blocks.filter(block => block.asset && !view?.margins?.has(block.id) && ['figure', 'table', 'equation'].includes(block.type));
     const groups = new Map(), owners = new Map();
     const metadata = PaperMetadata.classify(blocks, title, authors);
     const metadataIds = new Set(metadata.ids);

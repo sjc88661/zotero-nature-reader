@@ -287,3 +287,103 @@ html[data-theme] .primary,html[data-theme] .send-button{background:#7959d9;borde
 .table-scroll:not(.enlarged){max-height:none}
 .continuation-translation + .continuation-original{margin-top:1.35em}
 .continuation-paragraph .source-part.original{white-space:normal}
+
+/* Keep the underlying sources available for annotation and PDF navigation. */
+.reader:not([data-mode="translation"]) .translation-placeholder,
+.reader[data-mode="translation"] .source-title,
+.reader[data-mode="translation"] #reading-body .source-block:not(.keep-data) > .original,
+.reader[data-mode="translation"] #reading-body .continuation-original,
+.reader[data-mode="translation"] #reading-body .continuation-sources,
+.reader[data-mode="translation"] #reader-font-family,
+.reader[data-mode="translation"] label[for="reader-font-family"],
+.reader[data-mode="translation"] #font-status { display:none }
+.reader[data-mode="translation"] #reading-body {
+  line-break:strict;
+  overflow-wrap:anywhere;
+}
+.reader[data-mode="translation"] #reading-body .source-block .translation {
+  margin:0;
+  color:var(--ink);
+  font-size:var(--reader-font);
+  line-height:1.82;
+}
+.reader[data-mode="translation"] #reading-body .source-block.paragraph,
+.reader[data-mode="translation"] #reading-body .continuation-paragraph { padding-bottom:1em }
+.reader[data-mode="translation"] #reading-body .continuation-translation { margin:0; font-size:var(--reader-font); line-height:1.82 }
+.reader[data-mode="translation"] #reading-body .continuation-translation ~ .continuation-translation { margin-top:.85em }
+.reader[data-mode="translation"] #reading-body .heading { padding:1.1em 0 .85em }
+.reader[data-mode="translation"] #reading-body .heading .translation { font-size:calc(var(--reader-font)*1.2); font-weight:600; line-height:1.5 }
+.reader[data-mode="translation"] #reading-body .paper-title-block { padding:0 0 1.4em }
+.reader[data-mode="translation"] #reading-body .paper-title-block .translation {
+  font-size:calc(var(--reader-font)*1.5); font-weight:650; line-height:1.42; text-wrap:balance;
+}
+.reader[data-mode="translation"] #reading-body .caption .translation { font-size:calc(var(--reader-font)*.85); line-height:1.7; color:var(--translation) }
+.reader[data-mode="translation"] #reading-body .compact-fragment { grid-template-columns:minmax(0,1fr); padding:10px 0 }
+.reader[data-mode="translation"] #reading-body .compact-fragment .translation { font-size:14px; line-height:1.65 }
+.reader[data-mode="translation"] .appearance-popover label[for="reader-chinese-font"] { margin-top:0 }
+@media(max-width:520px) {
+  .reading-toolbar .toolbar-start { flex:1 1 100%; justify-content:space-between }
+  .reading-toolbar .toolbar-mode { margin-left:auto; max-width:100%; flex-wrap:wrap }
+  .reading-toolbar .toolbar-mode button { font-size:11px; padding:4px 5px }
+  .reader[data-mode="translation"] #reading-body .paper-title-block .translation { font-size:calc(var(--reader-font)*1.25) }
+}
+
+/* Keep the original crop resolution, with a real scrollable landscape box. */
+.table-scroll .sideways-table { position:relative; width:100%; overflow:hidden }
+.table-scroll.enlarged .sideways-table { width:max(165%, 1180px) }
+.table-scroll .sideways-table img { position:absolute; left:50%; top:50%; margin:0; max-width:none; min-width:0; height:auto; transform:translate(-50%,-50%) rotate(90deg) }
+.paper-title-block .continuation-original { margin:0; line-height:1.35 }
+.page-appendix > .fragment-group { margin:6px 10px 10px }
+.zh-pause { display:none }
+.reader[data-mode="translation"] #reading-body .zh-pause { display:block; height:.76em; font-size:var(--reader-font) }
+.reader[data-mode="translation"][data-fit-width="true"] #reading-body {
+  max-width:calc(var(--reader-font)*41 + clamp(72px,10.4vw,190px));
+}
+.reader[data-mode="translation"] #reading-body {
+  padding-top:clamp(23px,3vw,46px); margin-top:10px;
+  text-spacing-trim:trim-start;
+}
+.reader[data-mode="translation"] #reading-body .source-block.paragraph:not(.compact-fragment),
+.reader[data-mode="translation"] #reading-body .continuation-paragraph:not(.heading) {
+  padding-bottom:calc(var(--reader-font)*.76);
+}
+.reader[data-mode="translation"] #reading-body :is(.paragraph,.continuation-paragraph):not(.heading,.compact-fragment) .translation {
+  white-space:normal; text-align:justify; text-justify:inter-ideograph; text-wrap:pretty;
+}
+.reader[data-mode="translation"] #reading-body .continuation-translation { text-align:justify; text-justify:inter-ideograph }
+.reader[data-mode="translation"] #reading-body .heading .continuation-translation { text-align:start; line-height:1.45 }
+.reader[data-mode="translation"] #reading-body .paper-title-block { padding-bottom:calc(var(--reader-font)*.85) }
+.reader[data-mode="translation"] #reading-body .paper-title-block :is(.continuation-translation,.translation) {
+  text-wrap:balance; line-height:1.43; letter-spacing:.01em;
+}
+.reader[data-mode="translation"] #reading-body .heading:not(.paper-title-block) {
+  padding:calc(var(--reader-font)*.95) 0 calc(var(--reader-font)*.50);
+}
+.reader[data-mode="translation"] #reading-body .heading.subheading .translation { font-size:calc(var(--reader-font)*1.06) }
+.reader[data-mode="translation"] #reading-body .heading.keyword-heading { padding-top:.2em; padding-bottom:.25em }
+.reader[data-mode="translation"] #reading-body .keyword-heading .translation { font-size:calc(var(--reader-font)*.87); color:var(--muted) }
+.reader[data-mode="translation"] #reading-body .keyword-heading + .paragraph .translation { font-size:calc(var(--reader-font)*.90); color:var(--translation) }
+.reader[data-mode="translation"] #reading-body .author-details {
+  margin:0 0 6px; border:0; border-radius:0; border-bottom:1px solid var(--line);
+}
+.reader[data-mode="translation"] #reading-body .author-details > summary {
+  background:transparent; color:var(--muted); padding:0 0 15px; font-size:13px;
+}
+.reader[data-mode="translation"] #reading-body .figure-actions { margin:0 0 6px }
+.reader[data-mode="translation"] #reading-body .figure > .caption { margin-top:10px }
+.reader[data-mode="translation"] #reading-body .caption .translation { text-align:start; text-wrap:pretty }
+.reader[data-mode="translation"] #reading-body .heading .block-meta { top:1.6em }
+.reader[data-mode="translation"] #reading-body .paper-title-block .block-meta { top:.25em }
+@media(max-width:520px) {
+  .reader[data-mode="translation"] #reading-body { padding:22px 22px 70px }
+  .reader[data-mode="translation"] #reading-body .translation,
+  .reader[data-mode="translation"] #reading-body .continuation-translation { text-align:start }
+}
+.reader[data-mode="translation"] #reading-body .mixed-prose { text-align:start!important }
+.reader[data-mode="translation"] #reading-body .block-meta:not(:hover):not(:focus-within) .same-page { display:none }
+.reader[data-mode="translation"] #reading-body .abstract-heading .translation { display:flex; gap:.46em; align-items:center }
+.reader[data-mode="translation"] #reading-body .abstract-heading .translation::before { content:""; display:block; width:4px; height:.9em; border-radius:2px; background:var(--accent) }
+.reader[data-mode="translation"] #reading-body .heading:not(.paper-title-block) + .subheading { padding-top:.34em }
+.reader[data-mode="translation"] #reading-body .heading.subheading .source-part:first-child:not(:only-child) { color:var(--accent) }
+.reader[data-mode="translation"] #reading-body .bibliography .translation { font-size:calc(var(--reader-font)*.81); color:var(--translation); line-height:1.65 }
+.bibliography > .source-block { margin:14px 18px }
