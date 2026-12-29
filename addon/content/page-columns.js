@@ -22,9 +22,59 @@
       if (items.length < 2) continue;
       // A three-column page must not be mistaken for a pair of outer columns.
       if (repair(items, size, 3, result)) threeColumns.add(page);
-      else repair(items, size, 2, result);
+      else {
+        repair(items, size, 2, result);
+        repairLines(items, size.width, result);
+      }
     }
     return result;
+  }
+
+  // Some PDFs encode a whole paragraph as one block per printed line.
+  // Use the two-column assignments above, but never use a single short box
+  // as evidence of a column. Require a continuing sentence in BOTH lanes.
+  function repairLines(items, width, result) {
+    const prose = item => item.b.type === 'paragraph' && item.right - item.left >= width * .32
+      && (item.b.original?.match(/\p{L}{2,}/gu) || []).length >= 5;
+    const connects = (a, b) => {
+      const step = b.top - a.top, height = a.bottom - a.top;
+      return prose(a) && prose(b) && step >= height * .8 && step <= height * 2.6
+        && Math.abs(a.left - b.left) <= width * .01 && Math.abs(a.right - b.right) <= width * .01
+        && !/[.!?。！？][\s"”')\]]*$/.test(a.b.original) && /^\s*\p{Ll}/u.test(b.b.original);
+    };
+    let band = [];
+    function flush() {
+      if (band.length < 4 || !band.some((item,i) => item.col === 0 && band[i-1]?.col === 1)) return;
+      const lanes = [0,1].map(col => band.filter(item => item.col === col));
+      // A heading and its section number may share a baseline. Two prose
+      // cells side by side within one lane are more likely to be a table.
+      const pairs = [];
+      for (const lane of lanes) {
+        if (lane.some((item,i) => i && item.top < lane[i-1].bottom - 2 &&
+            !(item.b.type === 'heading' && item.left > lane[i-1].right &&
+              Math.abs(item.top - lane[i-1].top) <= 2))) return;
+        pairs.push(lane.flatMap((item,i) => i && connects(lane[i-1],item) ? [[lane[i-1],item]] : []));
+      }
+      // The lines should face each other across an actual gutter. Also
+      // require an inversion between the two runs, not just their headings.
+      if (!pairs[0].some(([,a]) => pairs[1].some(([start,b]) => start.index < a.index
+          && b.left - a.right >= 2 && b.left - a.right < width * .1
+          && Math.abs(a.top - b.top) <= (a.bottom - a.top) * .7))) return;
+      const sorted = lanes.flat();
+      band.forEach((item,i) => { result[item.index] = sorted[i].b; });
+    }
+    for (const item of items) {
+      const prev = band.at(-1);
+      const fits = item.col >= 0 && !item.b.asset && item.bottom - item.top <= width * .03
+        && result[item.index] === item.b && (item.b.type === 'heading' || item.b.type === 'paragraph' &&
+          (item.right - item.left >= width * .2 || /^\s*\d+(?:\.\d+)*\s*[|｜]$/.test(item.b.original)))
+        && !/(?:\bdoi\s*:|\bhttps?:\/\/|^\s*(?:\[\d+\]|\d+[.)])\s+)/i.test(item.b.original);
+      if (!fits || prev && (item.index !== prev.index + 1 || Math.abs(item.top - prev.top) > width * .055)) {
+        flush(); band = [];
+      }
+      if (fits) band.push(item);
+    }
+    flush();
   }
 
   function repair(items, size, count, result) {

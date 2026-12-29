@@ -92,8 +92,16 @@ try {
   await input.press('Enter');assert.equal(await input.evaluate(el=>el.value),'');
   assert.equal((await measure()).input,h);
   assert.deepEqual(await page.evaluate(()=>window.actions.map(x=>x.action)),['chat']);
-  for(const button of ['#mode-pdf','#mode-bilingual','#open-note','#collapse'])await page.click(button);
-  assert.deepEqual(await page.evaluate(()=>window.actions.slice(1).map(x=>x.mode||x.action)),['pdf','bilingual','open-note','collapse']);
+  for(const button of ['#mode-pdf','#mode-bilingual','#mode-translation','#open-note','#collapse'])await page.click(button);
+  assert.deepEqual(await page.evaluate(()=>window.actions.slice(1).map(x=>x.mode||x.action)),['pdf','bilingual','translation','open-note','collapse']);
+  assert.equal(await page.evaluate(()=>window.actions.find(x=>x.mode==='translation').paperKey),'article');
+  await render({mode:'translation',connected:false,...done});
+  assert.equal(await page.getAttribute('#mode-translation','aria-pressed'),'true');
+  assert.equal(await page.getAttribute('#mode-bilingual','aria-pressed'),'false');
+  await render({reading:{...reading,hasTranslation:false}});
+  assert(await page.isDisabled('#mode-translation'));
+  await render({reading:{...reading,hasTranslation:true}});
+  assert(await page.isEnabled('#mode-translation'));
   await page.click('[data-tab=guide]');assert(await page.isVisible('#guide-tab'));
   await page.click('[data-tab=highlights]');assert(await page.isVisible('#highlights-tab'));
   await page.click('[data-tab=chat]');assert(await page.isVisible('#chat-tab'));

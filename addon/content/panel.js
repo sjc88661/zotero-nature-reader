@@ -206,6 +206,7 @@ function render(next) {
     $('tab-body').scrollTop = saved?.scroll || 0; lastChat = ''; lastGuide = ''; lastCommand = ''; lastKey = key;
   }
   state = next; sending = false;
+  document.body.dataset.mode = next.mode || 'pdf';
   ZNR.theme(next.appearance?.theme || 'system');
   const title = next.paper?.title || '请打开一篇 PDF 文献';
   const changedTitle = title !== $('compact-title').textContent;
@@ -222,10 +223,13 @@ function render(next) {
   $('source-notice').hidden = !next.notice; $('source-notice').textContent = next.notice || '';
   $('archive-error').hidden = !next.archiveError; $('archive-error').textContent = next.archiveError ? '已保存在本地待归档：' + next.archiveError : '';
   setStatus('archive-status',next.archiveError ? '待同步至 Obsidian' : next.annotationStatus || '自动保存至 Obsidian');
-  for (const mode of ['pdf','bilingual']) {
+  for (const mode of ['pdf','bilingual','translation']) {
     $('mode-' + mode).setAttribute('aria-pressed',String(next.mode === mode));
   }
   const reading = next.reading;
+  const translated = $('mode-translation');
+  translated.disabled = !next.key || !(reading?.hasTranslation ?? reading?.doneBlocks > 0);
+  translated.title = translated.disabled ? '有译文后即可切换' : '只看中文译文和图表，不重新翻译';
   renderProgress(next,reading);
   $('stop-chat').hidden = !next.busyChat;
   $('send').hidden = !!next.busyChat;
@@ -267,7 +271,10 @@ document.fonts.ready.then(checkTitle);
 $('question').addEventListener('input', resizeQuestion);
 for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => selectTab(button.dataset.tab));
 for (const button of document.querySelectorAll('[data-prompt]')) button.addEventListener('click', () => { $('question').value = button.dataset.prompt; resizeQuestion(); $('question').focus(); });
-for (const [id, action, data] of [['reconnect','reconnect',{}],['collapse','collapse',{}],['settings','settings',{}],['open-note','open-note',{}],['generate','generate',{}],['cancel-reading','cancel',{kind:'reading'}],['stop-chat','cancel',{kind:'chat'}],['mode-pdf','mode',{mode:'pdf'}],['mode-bilingual','mode',{mode:'bilingual'}],['clear-selection','selection',{selection:null}]]) $(id).addEventListener('click', () => ZNR.action(action, data));
+for (const [id, action, data] of [['reconnect','reconnect',{}],['collapse','collapse',{}],['settings','settings',{}],['open-note','open-note',{}],['generate','generate',{}],['cancel-reading','cancel',{kind:'reading'}],['stop-chat','cancel',{kind:'chat'}],['clear-selection','selection',{selection:null}]]) $(id).addEventListener('click', () => ZNR.action(action, data));
+for (const mode of ['pdf','bilingual','translation']) {
+  $('mode-' + mode).addEventListener('click', () => ZNR.action('mode', { mode, paperKey: state.key }));
+}
 $('auto-reflow').addEventListener('change', event => ZNR.action('auto-reflow', { enabled: event.target.checked }));
 function reflowAction(mode) {
   if (!state.key) return;

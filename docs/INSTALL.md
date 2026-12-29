@@ -11,7 +11,7 @@
 
 将当前源码保存在固定目录，在该目录打开 PowerShell，运行 `npm run build`。安装包在 `dist/` 中。若 GitHub Releases 中已有相同版本的安装包，也可直接下载。请使用与安装包配套的源码来接入 Harness。
 
-在 Zotero 的插件管理器中使用“从文件安装插件”，依次选择归档桥 `obsidian-literature-bridge-0.3.7.xpi` 与阅读插件 `zotero-nature-reader-0.2.16.xpi`。
+在 Zotero 的插件管理器中使用“从文件安装插件”，依次选择归档桥 `obsidian-literature-bridge-0.3.7.xpi` 与阅读插件 `zotero-nature-reader-0.2.18.xpi`。
 
 通过 **工具 → Obsidian 文献笔记** 打开管理窗口，选择自己的库目录和笔记文件夹（默认相对文件夹 `文献阅读`）。发布版的库路径为空，必须先配置。
 
@@ -60,6 +60,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-harness.ps1
 
 源码位置改变时重新运行 Harness 接入脚本。`work/` 是正文与生成进度缓存；Zotero 数据目录中的 `nature-reader/` 和 `obsidian-literature-bridge/` 保存定位、映射及归档状态，按自己的备份方案保留。
 
+### 切换为纯译文
+
+有任意一段译文后，在侧栏或正文顶部选择「纯译文」。这个模式保留图表和中文图注，未完成的段落会提示等待翻译。可随时点击「双语精读」查看对照原文。切换无需重新翻译或智能重排。
+
 ### 选择排版方式
 
 - 新翻译默认开启「翻译后自动重排」。如只需本地排版，在开始精读前打开侧栏顶部的「排版」，关闭这个开关。
@@ -67,12 +71,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-harness.ps1
 - 已有译文按需点击「排版 → 智能重排」。重排可以中途停止，失败时可重试。生成方案后，切换原排版和智能版不消耗模型额度。
 - 方案只影响阅读视图。原文、译文、标注以及 Obsidian 中已归档的正文保持原样。
 
-### 升级到 0.2.16
+### 升级到 0.2.18
+
+要使用新的智能重排，请同时更新阅读插件和 Harness 配套端。归档桥继续使用 0.3.7。
 
 1. 备份现有源码目录中的 `work/`、Zotero 数据目录中的插件状态，以及 Obsidian 笔记库。
 2. 将新版源码文件合并到原来的固定目录，保留已有 `work/`、`.venv/` 和本地配置。使用 Git 安装的用户可正常拉取更新。
-3. 按第 2 节构建或获取安装包，在 Zotero 更新阅读插件至 0.2.16。若归档桥已是 0.3.7，可跳过归档桥更新。原 Obsidian 库路径继续沿用。
-4. 重新运行 `scripts/install-harness.ps1` 以加载 0.2.15 配套端，等待其他任务结束后完整退出并重新打开 Harness；若 Zotero 提示重启则完成一次正常重启。
+3. 按第 2 节构建或获取安装包，在 Zotero 更新阅读插件至 0.2.18。若归档桥已是 0.3.7，可跳过归档桥更新。原 Obsidian 库路径继续沿用。
+4. 重新运行 `scripts/install-harness.ps1` 以加载 0.2.18 配套端，等待其他任务结束后完整退出并重新打开 Harness；若 Zotero 提示重启则完成一次正常重启。
 5. 打开已有文献，插件会在本地升级阅读顺序和续段结构，复用译文、指南和对话。可靠匹配的旧中文整段标注会备份后原位收窄；手动改过的原生标注不会自动移动。
 
 中文高亮在双语页保持精确字符范围，PDF 高亮对应英文句子，不能视为中英逐字对齐。无法可靠匹配时在 PDF 保存定位批注；保存窗口会提示该情况。

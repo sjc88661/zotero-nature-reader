@@ -134,3 +134,6 @@
   .welcome p,.key-hint { display:none; }
   .quick-actions { margin-top:8px; }
 }
+
+.panel[data-mode=translation] .highlight-card .original { display:none }
+.panel[data-mode=translation] .highlight-card .translation { color:var(--ink); margin-top:0 }

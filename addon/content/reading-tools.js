@@ -159,18 +159,25 @@ window.ZNRTools = (() => {
     const captionBlocks = (figure.captionIds || []).map(id=>state.reading.blocks.find(b=>b.id===id)).filter(Boolean);
     const ids = new Set([figure.id,...figure.captionIds||[]]);
     const rows = (state.annotations || []).filter(a=>(a.segments||[]).some(s=>ids.has(s.blockId)) || a.paragraphRefs?.some(id=>ids.has(id)));
-    const stamp = JSON.stringify([figure.readingNote,captionBlocks,rows,state.layout?.revision]); if(stamp===figureNoteStamp)return;
+    const translated = state.mode === 'translation';
+    const stamp = JSON.stringify([translated,figure.readingNote,captionBlocks,rows,state.layout?.revision]); if(stamp===figureNoteStamp)return;
     const savedSelection=capture(), top=$('figure-captions').scrollTop;
     figureNoteStamp=stamp; $('figure-note-content').replaceChildren(); $('figure-caption-panel').replaceChildren();
     if(figure.readingNote?.text){
       const note=ZNR.element('section',undefined,'figure-reading-note');
       note.append(ZNR.element('p',figure.readingNote.mode==='image'?'依据原图、图注与正文':'仅依据图注与正文，未查看实际图像','small muted'));
       ZNR.generated(note,figure,state.annotations||[]); $('figure-note-content').append(note);
-    }else $('figure-note-content').append(ZNR.element('p','这张图尚未生成解读。可查看双语图注，或点击下方按钮开始解读。','muted'));
+    }else $('figure-note-content').append(ZNR.element('p','这张图尚未生成解读。可查看图注，或点击下方按钮开始解读。','muted'));
     $('figure-explain').hidden=!!figure.readingNote?.text;
     for(const caption of captionBlocks){
       const section=ZNR.element('section',undefined,'source-block figure-caption-text');section.dataset.id=caption.id;section.dataset.page=caption.page;
-      for(const language of ['original','translation']){if(!caption[language])continue;section.append(ZNR.element('h3',language==='original'?'ENGLISH · 原文图注':'中文 · 已有译文'));const paragraph=ZNR.element('div',undefined,language);api.paintText(paragraph,caption,language);section.append(paragraph);}
+      for (const language of translated ? ['translation'] : ['original','translation']) {
+        if (!caption[language]?.trim()) continue;
+        if (!translated) section.append(ZNR.element('h3',language==='original'?'ENGLISH · 原文图注':'中文 · 已有译文'));
+        const paragraph=ZNR.element('div',undefined,language);
+        api.paintText(paragraph,caption,language); section.append(paragraph);
+      }
+      if (!section.childElementCount) section.append(ZNR.element('p','暂无图注译文。','muted'));
       $('figure-caption-panel').append(section);
     }
     if(!captionBlocks.length)$('figure-caption-panel').append(ZNR.element('p','暂无对应图注。','muted'));
@@ -192,8 +199,9 @@ window.ZNRTools = (() => {
   function updateFigureTitle(block,state) {
     const title = (block.captionIds || []).map(id => state.reading.blocks.find(b => b.id === id)?.original || '').join(' ');
     const translated=(block.captionIds||[]).map(id=>state.reading.blocks.find(b=>b.id===id)?.translation||'').find(Boolean);
-    $('figure-title').textContent = translated?.split('。')[0] || title.split(/\s+/).slice(0,12).join(' ') || '完整图表';
-    $('figure-label').textContent = `${block.id} · 原文第 ${block.page} 页`; $('figure-paper').textContent=state.paper?.title||'';
+    $('figure-title').textContent = translated?.split('。')[0] || (state.mode !== 'translation' && title.split(/\s+/).slice(0,12).join(' ')) || '完整图表';
+    $('figure-label').textContent = `${block.id} · 原文第 ${block.page} 页`; $('figure-paper').textContent=state.mode === 'translation'
+      ? document.querySelector('.paper-title-block > .translation')?.textContent || '' : state.paper?.title || '';
     $('figure-image').alt = title || `完整图表 · 第 ${block.page} 页`;
   }
   async function openFigure(block, button) {

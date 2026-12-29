@@ -26,7 +26,7 @@ try {
 $taskArchive = [System.IO.Compression.ZipFile]::OpenRead($taskPackage)
 try {
     foreach ($taskName in @('manifest.json','bootstrap.js','content/runtime.js','content/panel.xhtml','content/panel.css','content/reader.xhtml',
-        'content/agent-layout.js','content/page-columns.js','content/page-margins.js','content/reader-plan.js','content/table-regions.js')) {
+        'content/display-flow.js','content/agent-layout.js','content/page-columns.js','content/page-margins.js','content/reader-plan.js','content/table-regions.js')) {
         if (!$taskArchive.GetEntry($taskName)) { throw "XPI entry missing: $taskName" }
     }
 } finally { $taskArchive.Dispose() }

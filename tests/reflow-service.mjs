@@ -54,7 +54,7 @@ try {
     assert(reply.ok);return reply.json();
   };
   const route='/paper/'+key;
-  assert.equal((await request('/health')).version,'0.2.15');
+  assert.equal((await request('/health')).version,'0.2.18');
   const snapshot=await request(route);
   assert.equal(snapshot.reflowAvailable,true);assert.equal(calls,0);
   const start=await request(route+'/reflow',{mode:'start'});
