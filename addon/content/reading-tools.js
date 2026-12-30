@@ -167,8 +167,8 @@ window.ZNRTools = (() => {
       const note=ZNR.element('section',undefined,'figure-reading-note');
       note.append(ZNR.element('p',figure.readingNote.mode==='image'?'依据原图、图注与正文':'仅依据图注与正文，未查看实际图像','small muted'));
       ZNR.generated(note,figure,state.annotations||[]); $('figure-note-content').append(note);
-    }else $('figure-note-content').append(ZNR.element('p','这张图尚未生成解读。可查看图注，或点击下方按钮开始解读。','muted'));
-    $('figure-explain').hidden=!!figure.readingNote?.text;
+    }else $('figure-note-content').append(ZNR.element('p','这张图尚未生成解读。','muted'));
+    $('figure-explain-agent').hidden=$('figure-explain').hidden=!!figure.readingNote?.text;
     for(const caption of captionBlocks){
       const section=ZNR.element('section',undefined,'source-block figure-caption-text');section.dataset.id=caption.id;section.dataset.page=caption.page;
       for (const language of translated ? ['translation'] : ['original','translation']) {
@@ -232,7 +232,7 @@ window.ZNRTools = (() => {
       else void openFigure(block);
       return;
     }
-    const selection={kind:'figure',blockId:block.id,page:block.page,figureNote:explain,text:`已附图表 ${block.id} · 第 ${block.page} 页（完整原图与图注）`};
+    const selection={kind:'figure',blockId:block.id,page:block.page,figureNote:explain,text:`图表 ${block.id} · 第 ${block.page} 页`};
     const prompt=explain?'请生成这张图的 Nature 精读阅读提示：怎么看、说明什么，以及有哪些局限。':'';
     if($('figure-viewer').open&&figure?.id===block.id){ZNRFigureChat.ask(selection,prompt,explain);return;}
     action('selection', {selection,intent:explain?'explain':'ask',prompt});

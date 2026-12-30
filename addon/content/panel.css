@@ -40,6 +40,15 @@
 }
 .settings-row { justify-content:space-between; flex-wrap:wrap; gap:4px 7px; }
 .settings-row label { font-size:13px; font-weight:550; cursor:pointer; flex:1; }
+#reflow-controls.from-composer { position:fixed; top:auto; bottom:40px; max-height:calc(100vh - 50px); }
+#agent-settings { padding-bottom:11px; margin-bottom:11px; border-bottom:1px solid var(--line); font-size:11.5px; color:var(--subtle); overflow-wrap:anywhere; }
+#agent-settings .settings-row { color:var(--ink); }
+#agent-select { width:72%; min-width:0; color:var(--ink); font-size:12.5px; background:var(--surface); border:1px solid var(--line); border-radius:7px; padding:4px 6px; }
+#agent-detail:not(:empty),#agent-cost,#agent-help { margin:6px 0 0; }
+#agent-detail { color:var(--ink); }
+#agent-help summary { color:var(--active); }
+#agent-help ul { padding-left:16px; margin:4px 0; }
+#agent-help li { margin:3px 0; }
 #auto-reflow { appearance:none; border:0; width:30px; height:18px; border-radius:10px; cursor:pointer; padding:2px; margin:0; background:var(--muted); }
 #auto-reflow::before { content:""; display:block; width:14px; height:14px; border-radius:50%; background:white; box-shadow:0 1px 2px #26263830; }
 #auto-reflow:checked { background:var(--accent); }
@@ -83,6 +92,7 @@
 .tabs button.active { font-weight:600; }
 .tabs button.active::after { content:""; position:absolute; bottom:-1px; height:2px; width:44px; background:var(--accent); border-radius:1px; }
 #tab-body { min-height:0; flex:1; overflow:auto; overflow-wrap:anywhere; scrollbar-width:thin; }
+.messages button[data-retry-agent] { white-space:normal; max-width:100%; }
 #chat-tab { min-height:100%; display:flex; flex-direction:column; }
 .welcome { text-align:center; padding:22px var(--gutter); margin:auto 0; }
 .welcome-mark { width:46px; height:46px; border-radius:15px; background:var(--accent-soft); color:var(--accent); margin:0 auto 13px; display:grid; place-items:center; }
@@ -104,6 +114,10 @@
 .composer-foot { padding:6px 3px 0; gap:4px; justify-content:space-between; color:var(--subtle); font-size:11px; }
 #archive-status { overflow-wrap:anywhere; }
 .key-hint { flex:none; font-size:10.5px; }
+#open-agent { max-width:52%; padding:2px 3px; margin:-2px -3px; font-size:11px; gap:2px; }
+#agent-label { overflow:hidden; text-overflow:ellipsis; }
+#open-agent svg { height:13px; width:13px; }
+#open-agent[aria-expanded=true] svg { transform:rotate(180deg); }
 .selection { max-height:min(70px,14vh); overflow:auto; }
 @media(max-width:315px) {
   .panel { --gutter:11px; }

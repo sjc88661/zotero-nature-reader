@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <title>Nature 精读</title>
-  <link rel="stylesheet" href="chrome://zotero-nature/content/styles.css?v=0.2.18" />
-  <link rel="stylesheet" href="chrome://zotero-nature/content/panel.css?v=0.2.18" />
+  <link rel="stylesheet" href="chrome://zotero-nature/content/styles.css?v=0.2.19" />
+  <link rel="stylesheet" href="chrome://zotero-nature/content/panel.css?v=0.2.19" />
 </head>
 <body class="panel">
   <header class="panel-header">
@@ -17,7 +17,7 @@
       <button id="open-note" title="在 Obsidian 中打开笔记" aria-label="在 Obsidian 中打开笔记">
         笔记<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M4.5 4H12v7.5"/></svg>
       </button>
-      <button id="open-reflow" title="智能重排与连接设置" aria-label="排版与设置" aria-expanded="false" aria-controls="reflow-controls">
+      <button id="open-reflow" title="智能体、排版与连接设置" aria-label="排版与设置" aria-expanded="false" aria-controls="reflow-controls">
         排版<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
       </button>
       <button id="collapse" title="收起侧栏" aria-label="收起侧栏">
@@ -25,6 +25,19 @@
       </button>
     </div>
     <section id="reflow-controls" aria-label="排版与设置" hidden="hidden">
+      <div id="agent-settings" hidden="hidden">
+        <div class="settings-row">
+          <label for="agent-select">智能体</label>
+          <select id="agent-select" aria-describedby="agent-detail agent-cost"></select>
+        </div>
+        <div id="agent-detail" role="status"></div>
+        <p id="agent-cost">所选服务会收到新任务所需的文献内容，可能消耗额度。<span id="agent-busy" hidden="hidden">切换不影响进行中的任务。</span></p>
+        <details id="agent-help" hidden="hidden">
+          <summary>如何启用其他智能体</summary>
+          <ul id="agent-instructions"></ul>
+          在源码目录运行 <code>npm run agents</code> 查看配置。
+        </details>
+      </div>
       <div class="settings-row">
         <label for="auto-reflow">翻译后自动重排</label>
         <input id="auto-reflow" type="checkbox" role="switch" checked="checked" aria-describedby="reflow-cost"/>
@@ -37,8 +50,8 @@
         <button id="switch-reflow" class="text-button" hidden="hidden">切换到原排版</button>
       </div>
       <div class="settings-row connection">
-        <span id="connection">正在连接 Harness…</span>
-        <button id="reconnect" class="text-button" title="重新连接 Harness">重连</button>
+        <span id="connection">正在连接精读服务…</span>
+        <button id="reconnect" class="text-button" title="重新连接精读服务">重连</button>
         <button id="settings" class="text-button">连接设置</button>
       </div>
     </section>
@@ -110,10 +123,17 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5.5 5.5L10 4l5.5 5.5"/></svg>
       </button>
     </form>
-    <div class="composer-foot"><span id="archive-status" role="status"></span><span class="key-hint">Shift + Enter 换行</span></div>
+    <div class="composer-foot">
+      <span id="archive-status" role="status"></span>
+      <span id="key-hint" class="key-hint">Shift + Enter 换行</span>
+      <button type="button" id="open-agent" class="text-button" aria-expanded="false" aria-controls="reflow-controls" hidden="hidden">
+        <span id="agent-label"></span>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
+      </button>
+    </div>
   </footer>
-  <script src="chrome://zotero-nature/content/selection-text.js?v=0.2.18"></script>
-  <script src="chrome://zotero-nature/content/common.js?v=0.2.18"></script>
-  <script src="chrome://zotero-nature/content/panel-selection.js?v=0.2.18"></script>
-  <script src="chrome://zotero-nature/content/panel.js?v=0.2.18"></script>
+  <script src="chrome://zotero-nature/content/selection-text.js?v=0.2.19"></script>
+  <script src="chrome://zotero-nature/content/common.js?v=0.2.19"></script>
+  <script src="chrome://zotero-nature/content/panel-selection.js?v=0.2.19"></script>
+  <script src="chrome://zotero-nature/content/panel.js?v=0.2.19"></script>
 </body></html>
