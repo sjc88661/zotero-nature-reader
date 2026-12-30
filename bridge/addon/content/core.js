@@ -3,6 +3,10 @@
   const PaperMetadata = typeof module !== "undefined" && module.exports ? require("./paper-metadata.js") : root.PaperMetadata;
   const ReadingLayout = typeof module !== "undefined" && module.exports ? require("./reading-layout.js") : root.ZNRLayout;
 
+  const agentLabels = new Map([
+    ["dsh", "DeepSeek Harness"], ["codex", "Codex"], ["claude", "Claude Code"], ["gemini", "Gemini CLI"],
+    ["pi", "Pi Agent"], ["openai", "OpenAI 兼容接口"], ["ollama", "Ollama"]
+  ]);
   const REGION_NAMES = ["info", "annotations", "summary", "discussions", "nature"];
   const marker = (name, edge) => `<!-- zob:${name}:${edge} -->`;
   const escapeMarkers = text => String(text || "").replace(/<!--\s*zob:[\s\S]*?-->/g, value => value.replace("<", "&lt;").replace(">", "&gt;"));
@@ -68,7 +72,7 @@
     if (!records.length) return "尚无已归档讨论。";
     const statuses = { pending: "等待回答", streaming: "正在回答", complete: "已完成", interrupted: "已中断", error: "出错" };
     return orderedRecords(records).map((record, index) => {
-      const source = record.source === "dsh" ? "DeepSeek Harness" : "Awesome GPT";
+      const source = record.source === "nature" ? agentLabels.get(record.agentId) || "Nature 精读" : record.source === "dsh" ? "DeepSeek Harness" : "Awesome GPT";
       const status = record.status || "complete";
       return `### 讨论 ${index + 1} · ${displayTime(record.createdAt)}\n\n**来源：** ${source} · **状态：** ${statuses[status] || status}（${status}）\n\n**我：**\n\n${escapeMarkers(record.question) || "（这条历史记录未保存提问）"}\n\n**AI：**\n\n${escapeMarkers(record.answer) || "（回答尚未生成）"}${record.error ? `\n\n**错误：** ${escapeMarkers(record.error)}` : ""}\n\n^${anchor(record.id)}`;
     }).join("\n\n---\n\n");
@@ -295,11 +299,15 @@
   }
 
   function normalizeExternalRecord(record) {
-    if (record?.source !== "dsh" || !String(record.id || "").trim()) throw new Error("外部讨论须包含 source=dsh 和稳定 ID。");
+    const agentId = record?.agentId ?? "dsh";
+    if (!agentLabels.has(agentId) || record?.source !== (agentId === "dsh" ? "dsh" : "nature") || !String(record.id || "").trim())
+      throw new Error("外部讨论须包含有效智能体来源和稳定 ID。");
     if (!["pending", "streaming", "complete", "interrupted", "error"].includes(record.status)) throw new Error("外部讨论状态无效。");
     const timestamp = value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : Date.now();
     return {
-      source: "dsh", id: String(record.id).startsWith("dsh:") ? String(record.id) : `dsh:${record.id}`,
+      // Keep the original ID namespace so retrying with another agent
+      // updates the existing record and its Obsidian anchor.
+      source: record.source, agentId, id: String(record.id).startsWith("dsh:") ? String(record.id) : `dsh:${record.id}`,
       question: String(record.question ?? ""), answer: String(record.answer ?? ""), status: record.status,
       createdAt: timestamp(record.createdAt), updatedAt: timestamp(record.updatedAt),
       ...(record.error ? { error: String(record.error) } : {})
