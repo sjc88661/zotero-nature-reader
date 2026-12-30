@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
 $taskInputs = @('backend/plugin.mjs','backend/engine.mjs','backend/harness.mjs','backend/service-host.mjs',
+    'backend/agents.mjs','backend/cli-agents.mjs','backend/http-agents.mjs',
     'backend/layout.mjs','backend/layout.py','backend/reading-order.mjs','backend/reading_order.py',
     'backend/extract.py','backend/reading-flow.mjs','backend/reflow.mjs',
     'addon/content/paper-metadata.js','addon/content/reading-layout.js','addon/content/table-regions.js',
