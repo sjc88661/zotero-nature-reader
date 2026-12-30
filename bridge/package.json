@@ -1,8 +1,8 @@
 {
   "name": "zotero-obsidian-literature-bridge",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": true,
-  "description": "Bilingual readings, DSH and Awesome GPT discussions in one Obsidian note per Zotero paper",
+  "description": "Bilingual readings, multi-agent and Awesome GPT discussions in one Obsidian note per Zotero paper",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1"

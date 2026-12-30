@@ -11,3 +11,4 @@ __pycache__/
 connection.json
 *.xpi
 .DS_Store
+agents.json

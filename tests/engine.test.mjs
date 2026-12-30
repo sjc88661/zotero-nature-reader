@@ -165,3 +165,50 @@ test('无效导读保留已译正文并可继续，空条目不会污染归档�
   assert.deepEqual(reading.guide.highlights,[]);assert.deepEqual(reading.guide.glossary,[{term:'Alpha',translation:'阿尔法'}]);
   await f.engine.close();
 });
+
+test('同篇并发精读和问答分别锁定智能体，自动重排、指南和图解跟随精读', async t => {
+  const f=await fixture(t), {engine, opened:{key}}=f;
+  const original = engine.model, calls=[];
+  const gate = Promise.withResolvers();
+  const models = {
+    pi:{id:'pi',async run(options) {
+      calls.push(options.kind);
+      await gate.promise;
+      return original.run(options);
+    }},
+    codex:{id:'codex',async run(options) { assert.equal(options.kind,'chat');return '一次回答'; }}
+  };
+  engine.model={select(id) { if(!models[id]) throw new Error('未知'); return models[id]; }};
+  engine.startReading(key,{agentId:'pi'});
+  await engine.ask(key,{question:'引用来源是什么？',agentId:'codex'});
+  await engine.jobs.get(key+':chat').promise;
+  assert.equal(engine.get(key).chat[0].agentId,'codex');
+  assert.equal(engine.get(key).chat[0].source,'nature');
+  assert.equal(engine.get(key).chat[0].answer,'一次回答');
+  gate.resolve();
+  await engine.jobs.get(key+':reading').promise;
+  assert.deepEqual(calls,['reading','reading','reflow','reading','reading']);
+  assert.equal(engine.get(key).reading.agentId,'pi');
+  assert.equal(engine.get(key).reflow.agentId,'pi');
+  await assert.rejects(engine.ask(key,{question:'unknown',agentId:'invalid'}),/未知/);
+  assert.equal(engine.get(key).chat.length,1);
+  await engine.close();
+});
+
+test('跨智能体引用对话与图解只发送选段，不携带旧回答的其他部分', async t => {
+  const f=await fixture(t), key=f.opened.key, prompts=[];
+  f.engine.startReading(key,{autoReflow:false});
+  await f.engine.jobs.get(key+':reading').promise;
+  const doc=f.engine.get(key);
+  doc.chat.push({id:'private',status:'complete',answer:'选中的话，未授权上下文',question:'旧问题'});
+  doc.reading.blocks.at(-1).readingNote.text = '选中的话，未授权图解';
+  f.engine.model={select: id=>({id,run:async({prompt})=>{prompts.push(prompt);return '答复';}})};
+  for(const selection of [{origin:'conversation',recordId:'private',recordRole:'assistant'},
+      {origin:'reading-note',kind:'figure',page:2,blockId:'F001'}]) {
+    await f.engine.ask(key,{question:'追问',agentId:'pi',selection:{...selection,text:'选中的话'}});
+    await f.engine.jobs.get(key+':chat').promise;
+  }
+  assert.equal(prompts.length,2);
+  for(const prompt of prompts){assert.match(prompt,/选中的话/);assert.doesNotMatch(prompt,/未授权|旧问题/);}
+  await f.engine.close();
+});

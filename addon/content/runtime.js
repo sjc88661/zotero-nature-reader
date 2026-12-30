@@ -19,7 +19,7 @@
       this.annotations = new root.ZNRAnnotations(this);
       this.readerListener = event => {
         const button = event.doc.createElement('button');
-        button.textContent = 'Nature 精读'; button.title = '展开 / 收起 DSH 文献阅读助手';
+        button.textContent = 'Nature 精读'; button.title = '展开 / 收起文献阅读助手';
         button.addEventListener('click', () => this.safe(() => this.togglePanel(event.reader)));
         event.append(button);
       };
@@ -77,20 +77,36 @@
 
     async connection() {
       const file = Services.prefs.getStringPref(PREF + 'connectionPath', this.defaultConnectionPath());
-      if (!await IOUtils.exists(file)) throw new Error('等待 DeepSeek Harness：请打开 Harness，并启用 Nature 精读配套插件。');
+      if (!await IOUtils.exists(file)) throw new Error('请启动 DSH 配套端，或在源码目录运行 npm run bridge。');
       const connection = JSON.parse(await IOUtils.readUTF8(file));
-      if (connection.protocolVersion !== 1 || !/^http:\/\/127\.0\.0\.1:\d+$/.test(connection.url) || !/^[a-f0-9]{64}$/.test(connection.token)) throw new Error('Harness 连接文件格式不兼容，请更新配套插件。');
+      if (connection.protocolVersion !== 1 || !/^http:\/\/127\.0\.0\.1:\d+$/.test(connection.url) || !/^[a-f0-9]{64}$/.test(connection.token)) throw new Error('连接文件格式不兼容，请更新精读服务。');
       return connection;
+    }
+
+    get agentId() {
+      return Services.prefs?.getStringPref?.(PREF + 'agentId', 'dsh') || 'dsh';
+    }
+
+    selectedAgent() {
+      const id = this.agentId;
+      if (!this.agents && id === 'dsh') return id;
+      if (!this.agents?.some(agent => agent.id === id && agent.available))
+        throw new Error('当前智能体不可用，请在侧栏重新选择。');
+      return id;
     }
 
     async request(method, path, body) {
       const connection = await this.connection();
+      // An older DSH-only service ignores unfamiliar request fields. Never
+      // send a non-DSH task there, even if it took over since the last poll.
+      if (body?.agentId && body.agentId !== 'dsh' && connection.agentProtocol !== 1)
+        throw new Error('当前精读服务仅支持 DSH，请更新配套端。');
       const response = await Zotero.HTTP.request(method, connection.url + path, {
         headers: { Authorization: 'Bearer ' + connection.token, 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), responseType: 'json', timeout: 30000, successCodes: false
       });
       const data = typeof response.response === 'string' ? JSON.parse(response.response) : response.response;
-      if (response.status < 200 || response.status >= 300) throw Object.assign(new Error(data?.error || `Harness 请求失败（${response.status}）。`), { status: response.status });
+      if (response.status < 200 || response.status >= 300) throw Object.assign(new Error(data?.error || `精读服务请求失败（${response.status}）。`), { status: response.status });
       this.connected = true;
       return data;
     }
@@ -205,13 +221,13 @@
         oldMargin: source.style.marginInlineStart, oldVisibility: source.style.visibility, selected: null, loaded: false };
       parent.style.position = 'relative';
       const sidebar = doc.createXULElement('browser');
-      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml?v=0.2.18');
+      sidebar.setAttribute('src', 'chrome://zotero-nature/content/panel.xhtml?v=0.2.19');
       sidebar.setAttribute('type', 'content');
       sidebar.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:8;min-width:0;';
       const handle = doc.createXULElement('box');
       handle.style.cssText = 'position:absolute;top:0;bottom:0;width:5px;z-index:9;cursor:col-resize;background:transparent;';
       const viewer = doc.createXULElement('browser');
-      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.18'); viewer.setAttribute('type', 'content');
+      viewer.setAttribute('src', 'chrome://zotero-nature/content/reader.xhtml?v=0.2.19'); viewer.setAttribute('type', 'content');
       viewer.style.cssText = 'position:absolute;top:0;bottom:0;right:0;z-index:7;'; viewer.hidden = true;
       binding.sidebar = sidebar; binding.viewer = viewer; binding.handle = handle;
       const init = frame => {
@@ -289,7 +305,7 @@
           displayPaper.title = title.map(b=>b.translation.trim()).join(' ').replace(/([\u3400-\u9fff]) (?=[\u3400-\u9fff])/g,'$1');
         }
       }
-      this.emitDocument(binding.sidebar, { connected: this.connected, paper: displayPaper, mode: binding.mode, appearance: this.appearance(),
+      this.emitDocument(binding.sidebar, { connected: this.connected, agents: this.agents, agentId: this.agentId, paper: displayPaper, mode: binding.mode, appearance: this.appearance(),
         error: binding.error || this.lastError, notice: binding.notice || '', archiveError: item?.archiveError || '', selected: binding.selected,
         key: binding.key, busyChat: snapshot?.busyChat || false, busyReading: snapshot?.busyReading || false,
         busyReflow: !!snapshot?.busyReflow, reflowAvailable: !!snapshot?.reflowAvailable,
@@ -335,7 +351,7 @@
       const snapshot = this.known.get(binding.key)?.snapshot;
       const reading = snapshot?.reading;
       const stamp = JSON.stringify([paperKey, mode, reading?.revision, snapshot?.reflow?.revision, snapshot?.reflow?.enabled, snapshot?.reflow?.status, snapshot?.layout?.revision, snapshot?.layout?.status,
-        this.annotations.rows.get(paperKey), this.appearance(), binding.annotationStatus, binding.error, binding.navigation, binding.collapsed, this.connected,
+        this.annotations.rows.get(paperKey), this.appearance(), binding.annotationStatus, binding.error, binding.navigation, binding.collapsed, this.connected, this.agentId, this.agents,
         snapshot?.chat, snapshot?.busyChat, this.known.get(paperKey)?.archiveError]);
       if (binding.readerStamp === stamp) return;
       const assets = {};
@@ -357,7 +373,7 @@
       if (binding.readerStamp === stamp) return;
       binding.readerStamp = stamp;
       const key = binding.key;
-      this.emitDocument(binding.viewer, { key, mode, paper: binding.paper, reading, reflow:snapshot?.reflow || null, assets, fonts, tableViews, layout: snapshot?.layout || null,
+      this.emitDocument(binding.viewer, { key, mode, agentId: this.agentId, agents: this.agents, paper: binding.paper, reading, reflow:snapshot?.reflow || null, assets, fonts, tableViews, layout: snapshot?.layout || null,
         appearance: this.appearance(), position: this.known.get(key)?.position || null, annotations: this.annotations.rows.get(key) || [],
         canUndo: this.annotations.data.undo.some(row => row.paperKey === key), annotationStatus: binding.annotationStatus || '', error: binding.error || '',
         navigation: binding.navigation || null, sidebarCollapsed: binding.collapsed, connected: this.connected,
@@ -372,6 +388,14 @@
     async action(binding, message) {
       binding.error = '';
       if (message.action === 'ready') { binding.readerStamp = ''; this.emit(binding); return; }
+      if (message.action === 'select-agent') {
+        const allowed = this.agents ? this.agents.some(a => a.id === message.agentId && a.available) : message.agentId === 'dsh';
+        if (!this.connected || !allowed)
+          throw new Error('此智能体暂不可用，请检查连接与配置。');
+        Services.prefs.setStringPref(PREF + 'agentId', message.agentId);
+        for (const current of this.bindings.values()) this.emit(current);
+        return;
+      }
       if (message.action === 'auto-reflow' && typeof message.enabled === 'boolean') {
         Services.prefs.setBoolPref(PREF + 'autoReflow', message.enabled);
         for (const current of this.bindings.values()) this.emit(current,false);
@@ -449,6 +473,8 @@
         return;
       }
       if (message.action === 'retry-layout') { await this.absorb(await this.request('POST', `/paper/${binding.key}/layout`, { retry: true })); return; }
+      const needsAgent = ['generate','chat'].includes(message.action) || (message.action === 'reflow' && message.mode === 'start');
+      const agentId = needsAgent ? this.selectedAgent() : undefined;
       if (!binding.key) await this.bindDocument(binding);
       const key = binding.key, paper = clone(binding.paper);
       if (message.action === 'reflow') {
@@ -456,7 +482,7 @@
         const item=this.known.get(key), cached=item?.snapshot?.reflow;
         const local=!this.connected && cached?.plan && ['enable','disable'].includes(message.mode);
         if (local) item.pendingReflow={contentId:cached.contentId,revision:cached.revision,enabled:message.mode==='enable'};
-        const snapshot=local ? item.snapshot : await this.request('POST', `/paper/${key}/reflow`, {mode:message.mode});
+        const snapshot=local ? item.snapshot : await this.request('POST', `/paper/${key}/reflow`, {mode:message.mode,agentId});
         await this.absorb(snapshot);
         if (binding.key===key && message.mode!=='cancel') {
           if (!readingMode(binding.mode)) binding.mode='bilingual';
@@ -467,7 +493,7 @@
       if (message.action === 'generate') {
         binding.notice = '';
         this.bridge();
-        await this.absorb(await this.request('POST', `/paper/${key}/generate`, {autoReflow:Services.prefs.getBoolPref(PREF + 'autoReflow',true)}));
+        await this.absorb(await this.request('POST', `/paper/${key}/generate`, {agentId,autoReflow:Services.prefs.getBoolPref(PREF + 'autoReflow',true)}));
         if (!readingMode(binding.mode)) binding.mode = 'bilingual';
         this.layout(binding); this.emit(binding); return;
       }
@@ -476,8 +502,8 @@
         const selected=Object.hasOwn(message,'selection')?message.selection:binding.selected;
         const id = message.id || Services.uuid.generateUUID().toString().replace(/[{}]/g, '');
         const previous = this.known.get(key)?.snapshot?.chat.find(item => item.id === id);
-        const record = { source: 'dsh', id, question: String(message.question || previous?.question || '').trim(),
-          answer: previous?.answer || '', status: 'pending', createdAt: previous?.createdAt || Date.now(), updatedAt: Date.now() };
+        const record = { source: agentId === 'dsh' ? 'dsh' : 'nature', agentId, id, question: String(message.question || previous?.question || '').trim(),
+          answer: (previous?.agentId || 'dsh') === agentId ? previous?.answer || '' : '', status: 'pending', createdAt: previous?.createdAt || Date.now(), updatedAt: Date.now() };
         if (!record.question) return;
         if (!message.retry && selected?.kind === 'figure') {
           const label = `[${selected.blockId} p.${selected.page}] `;
@@ -488,10 +514,13 @@
           record.question+=`\n\n引用选段（${label}）：\n${String(selected.text).slice(0,15000)}`;
         }
         record.selection=clone(selected||previous?.selection||null);
-        await this.bridge().archiveExternal({ paper, record });
+        const bridge = this.bridge();
+        if (agentId !== 'dsh' && /^0\.(?:[0-2]\.\d+|3\.[0-7])$/.test(bridge.getStatus?.().version || ''))
+          throw new Error('请将 Obsidian 文献笔记归档桥升级至 0.3.8 或以上，再使用其他智能体提问。');
+        await bridge.archiveExternal({ paper, record });
         const local = this.known.get(key)?.snapshot;
         if (local) { local.chat = [...local.chat.filter(item => item.id !== id), record]; local.busyChat = true; this.emit(binding); }
-        try { await this.absorb(await this.request('POST', `/paper/${key}/chat`, { id, question: record.question, selection: selected, retry: !!message.retry })); }
+        try { await this.absorb(await this.request('POST', `/paper/${key}/chat`, { agentId, id, question: record.question, selection: selected, retry: !!message.retry })); }
         catch (error) {
           Object.assign(record, { status: 'error', error: String(error.message || error), updatedAt: Date.now() });
           if (local) local.busyChat = false;
@@ -531,7 +560,8 @@
         }
         try {
           const health = await this.request('GET', '/health');
-          if (health.protocolVersion !== 1) throw new Error('Harness 配套插件协议不兼容。');
+          if (health.protocolVersion !== 1) throw new Error('精读服务协议不兼容。');
+          this.agents = Array.isArray(health.agents) ? health.agents : undefined;
           this.lastError = '';
           const active = new Set([...this.bindings.values()].filter(binding => (!binding.collapsed || readingMode(binding.mode)) && this.activeReader(binding.reader._window) === binding.reader).map(binding => binding.key));
           for (const item of [...this.known.values()]) {
@@ -559,9 +589,10 @@
           }
           this.emit(binding);
         }
-        const status = { version: '0.2.18', connected: this.connected, documents: this.known.size, readers: this.bindings.size,
+        const status = { version: '0.2.19', connected: this.connected, agentId: this.agentId, agents: this.agents?.map(a => ({ id:a.id, available:a.available })), documents: this.known.size, readers: this.bindings.size,
           lastError: this.lastError, layout: [...this.bindings.values()].map(binding => {
             const box = binding.sidebar.getBoundingClientRect(); return { width: box.width, height: box.height, x: box.x, y: box.y,
+              agentsReady: !!binding.sidebar.contentDocument?.getElementById('agent-select'),
               translationReady: !!binding.viewer.contentDocument?.getElementById('translation-only') && !!binding.sidebar.contentDocument?.getElementById('mode-translation'),
               reflowReady: !!this.known.get(binding.key)?.snapshot?.reflowAvailable && !!binding.sidebar.contentDocument?.getElementById('start-reflow'),
               sidebarContentHeight: Math.round(binding.sidebar.contentDocument?.getElementById('tab-body')?.getBoundingClientRect().height || 0),
@@ -586,7 +617,7 @@
 
     settings(win) {
       const value = { value: Services.prefs.getStringPref(PREF + 'connectionPath', this.defaultConnectionPath()) };
-      if (Services.prompt.prompt(win, 'Nature 精读 · Harness 连接', 'Harness 连接文件路径（请保留本机 connection.json）：', value, null, {})) {
+      if (Services.prompt.prompt(win, 'Nature 精读 · 服务连接', '精读服务连接文件路径（请保留本机 connection.json）：', value, null, {})) {
         Services.prefs.setStringPref(PREF + 'connectionPath', value.value.trim());
         for (const item of this.known.values()) item.refresh = true;
         this.safe(() => this.tick());
@@ -596,13 +627,13 @@
     async addWindow(win) {
       if (this.windows.has(win)) return;
       const doc = win.document, popup = doc.getElementById('menu_ToolsPopup');
-      const menu = doc.createXULElement('menu'); menu.setAttribute('label', 'Nature 精读 · DeepSeek Harness');
+      const menu = doc.createXULElement('menu'); menu.setAttribute('label', 'Nature 精读');
       const children = doc.createXULElement('menupopup');
       const actions = [
         ['展开 / 收起精读侧栏', () => this.togglePanel(this.activeReader(win))],
         ['开始 / 继续本篇精读', async () => { const binding = await this.attach(this.activeReader(win)); if (!binding) throw new Error('请先打开 PDF。'); await this.action(binding, { action: 'generate' }); }],
         ['切换原文 / 双语模式', async () => { const binding = await this.attach(this.activeReader(win)); if (!binding) throw new Error('请先打开 PDF。'); await this.action(binding, { action: 'mode', mode: binding.mode === 'pdf' ? 'bilingual' : 'pdf' }); }],
-        ['Harness 连接设置', () => this.settings(win)]
+        ['精读服务连接设置', () => this.settings(win)]
       ];
       for (const [label, work] of actions) {
         const item = doc.createXULElement('menuitem'); item.setAttribute('label', label);

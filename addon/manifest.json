@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Nature 精读 · DeepSeek Harness",
-  "version": "0.2.18",
-  "description": "Zotero 内的 DSH 文献问答、Nature 全文双语精读与 Obsidian 自动归档。",
+  "name": "Nature 精读 · 多智能体阅读",
+  "version": "0.2.19",
+  "description": "Zotero 内的 多智能体文献问答、Nature 全文双语精读与 Obsidian 自动归档。",
   "author": "sjc88661 and contributors",
   "applications": {
     "zotero": {

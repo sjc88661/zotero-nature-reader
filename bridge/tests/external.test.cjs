@@ -394,3 +394,22 @@ test('完整图更新使用新图片，双语图注紧跟图片且分面旧锚�
   assert.equal((note.match(/!\[\[/g)||[]).length,1);
   assert.doesNotMatch(note,/待翻译/);
 });
+
+test('多智能体讨论保留真实来源，换智能体重试沿用同一个笔记锚点', async () => {
+  const f = fixture(), store = new Store(f.host);
+  const first = await store.archiveExternal(paper,external({status:'error'}));
+  const file = '/vault/' + first.relativePath;
+  const anchor = f.files.get(file).match(/\^zob-[a-f0-9]+/g).at(-1);
+  const labels = {codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',pi:'Pi Agent',openai:'OpenAI 兼容接口',ollama:'Ollama'};
+  let updatedAt = external().updatedAt;
+  for (const [agentId,label] of Object.entries(labels)) {
+    const record = external({source:'nature',agentId,status:'complete',answer:'回答',updatedAt:++updatedAt});
+    assert.equal((await store.archiveExternal(paper,record)).synced,true);
+    const note = f.files.get(file);
+    assert(note.includes(label)); assert(!note.includes('DeepSeek Harness'));
+    assert(note.includes(anchor)); assert.equal(note.match(/### 讨论 /g).length,1);
+    assert.equal(store.state.records['dsh:' + messageId].agentId,agentId);
+  }
+  assert.throws(()=>Core.normalizeExternalRecord(external({source:'nature',agentId:'unknown'})));
+  assert.throws(()=>Core.normalizeExternalRecord(external({agentId:'codex'})));
+});
