@@ -109,6 +109,82 @@ try {
   await page.waitForSelector('#paper-overview.short-title');
   await page.click('#paper-overview summary');
   assert(!await page.locator('#paper-overview').evaluate(n=>n.open));
+  assert(await page.isHidden('#open-agent'), 'Legacy service remains usable without a selector');
+  const agents=[
+    {id:'dsh',label:'DeepSeek Harness',available:true,detail:'使用 Harness 当前模型。'},
+    {id:'codex',label:'Codex',available:true,detail:'使用 CLI 登录状态',vision:false},
+    {id:'claude',label:'Claude Code',available:false,detail:'请安装并登录 <b>Claude Code</b>'},
+    {id:'gemini',label:'Gemini CLI',available:false,detail:'请安装并登录 Gemini CLI'},
+    {id:'pi',label:'Pi Agent',available:true},
+    {id:'openai',label:'OpenAI 兼容接口',available:true,detail:'test-model · 仅文字和图注'},
+    {id:'ollama',label:'Ollama',available:false,detail:'请选择本地模型'}
+  ];
+  const agentState={agents,agentId:'openai',busyReading:false,reading:null};
+  await page.evaluate(()=>window.actions.splice(0));
+  for (const [width,height,theme] of [[365,912,'light'],[270,400,'dark']]) {
+    await page.setViewportSize({width,height});
+    await render({...agentState,appearance:{theme}});
+    assert.equal(await page.innerText('#agent-label'),'OpenAI 兼容接口');
+    await shot('agents-'+theme);
+    await page.click('#open-agent');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'agent-select');
+    assert.equal(await page.locator('#agent-select option').count(),7);
+    assert.equal(await page.locator('#agent-select').evaluate(el=>el.value),'openai');
+    assert(await page.isDisabled('#agent-select option[value="claude"]'));
+    assert.match(await page.innerText('#agent-cost'),/文献.*额度/);
+    await shot('agents-menu-'+theme);
+    await page.click('#agent-help summary');
+    assert.match(await page.innerText('#agent-help'),/请安装.*Claude Code/);
+    assert.equal(await page.locator('#agent-help b').count(),0);
+    assert.deepEqual((await measure()).overflow,[]);
+    assert(await page.locator('#reflow-controls').evaluate(el=>{
+      const r=el.getBoundingClientRect(); return r.top>=0 && r.bottom<=innerHeight;
+    }));
+    await page.click('#agent-help summary');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'open-agent');
+  }
+  await render({...agentState,busyReading:true,reading});
+  await page.click('#open-reflow');
+  await page.selectOption('#agent-select','codex');
+  await render({...agentState,busyReading:true,reading,agentId:'codex'});
+  assert.equal(await page.innerText('#agent-detail'),agents[1].detail);
+  assert.deepEqual(await page.evaluate(()=>window.actions.splice(0)),[{action:'select-agent',agentId:'codex'}]);
+  assert(await page.isVisible('#cancel-reading'));
+  await page.keyboard.press('Escape');
+  await render({...agentState,agentId:'codex',selected:{kind:'figure',text:'图表 F001'}});
+  assert.match(await page.innerText('#selection-text'),/仅用图注和正文/);
+  const failed={...agentState,agentId:'claude',chat:[{id:'failed',agentId:'codex',question:'请解释',status:'error'}]};
+  const retry=page.locator('[data-retry-agent]');
+  await render(failed);
+  assert.equal(await page.innerText('.assistant .role'),'Codex');
+  assert(await page.isDisabled('#generate'));
+  assert(await retry.isDisabled());
+  assert(await page.isDisabled('#send'));
+  await input.fill('未发送的问题');await input.press('Enter');assert.equal(await input.evaluate(el=>el.value),'未发送的问题');
+  await render({...failed,...done});
+  await page.click('#open-agent');
+  assert.equal(await page.locator('#agent-select').evaluate(el=>el.value),'claude');
+  assert.match(await page.innerText('#agent-detail'),/请安装/);
+  assert(await page.isEnabled('#agent-select'));
+  assert(await page.isDisabled('#start-reflow'));
+  assert(await page.isEnabled('#switch-reflow'));
+  await page.selectOption('#agent-select','dsh');
+  await render({...failed,agentId:'dsh'});
+  await page.keyboard.press('Escape');
+  assert(await retry.isEnabled());
+  assert.equal(await retry.innerText(),'用 DeepSeek Harness 重试');
+  assert(await page.isEnabled('#generate'));
+  await render({...failed,agentId:'dsh',busyChat:true});
+  assert(await retry.isDisabled());
+  assert(await page.isEnabled('#stop-chat'));
+  await render({...failed,agents:undefined,agentId:'missing'});
+  assert(await page.isDisabled('#send'));
+  assert.equal(await page.locator('#agent-select').evaluate(el=>el.value),'missing');
+  await render({...failed,agentId:'codex',connected:false});
+  assert(await page.isDisabled('#agent-select'));
+  assert(await retry.isDisabled());
+  assert.deepEqual(await page.evaluate(()=>window.actions),[{action:'select-agent',agentId:'dsh'}]);
   assert.deepEqual(errors,[]);
-  console.log('Validated',count,'sidebar states and paper-specific drafts.');
+  console.log('Validated',count,'sidebar states, paper-specific drafts and agent selection.');
 } finally { await browser.close(); }

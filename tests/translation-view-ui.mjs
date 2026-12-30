@@ -172,6 +172,54 @@ try {
   assert((await body.innerText()).includes(marked.original));
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.requests), []);
+  // Changing the active agent updates the open figure, including keyboard
+  // submission and retry buttons, even with no reading revision changes.
+  await page.setViewportSize({width:1140,height:840});
+  const agents=[
+    {id:'dsh',label:'DSH',available:true,vision:null},
+    {id:'codex',label:'Codex',available:true,vision:false},
+    {id:'gemini',label:'Gemini CLI',available:false,vision:false},
+    {id:'ollama',label:'Ollama',available:true,vision:true}
+  ];
+  const chat=[{id:'old',question:'这是什么意思？',selection:{kind:'figure',blockId:'F001'},status:'error',agentId:'codex',imageMode:'caption'}];
+  const frame=(agentId,extra={})=>render({...paper,connected:true,agentId,agents,chat,...extra}, 'translation');
+  await frame('codex');
+  await page.click('#source-F001 img');
+  await page.click('#figure-tab-note');
+  assert.match(await page.innerText('#figure-explain-agent'),/Codex.*仅用图注和正文/);
+  await frame('gemini');
+  assert(await page.isDisabled('#figure-explain'));
+  await page.click('#figure-tab-chat');
+  const retry=page.locator('#figure-messages [data-retry-agent]');
+  const input=page.locator('#figure-question');
+  await input.fill('图中有什么？');
+  await input.press('Enter');
+  assert.equal(await input.evaluate(el=>el.value),'图中有什么？');
+  assert(await page.isDisabled('#figure-chat-send'));
+  assert(await retry.isDisabled());
+  assert.match(await page.innerText('#figure-agent'),/请选择|选择可用/);
+  await frame('dsh');
+  assert.match(await page.innerText('#figure-agent'),/按模型能力附图/);
+  await frame('ollama',{busyChat:true});
+  assert.match(await page.innerText('#figure-agent'),/Ollama.*将附上原图/);
+  assert(await retry.isDisabled());
+  assert(await page.isDisabled('#figure-chat-send'));
+  await frame('ollama');
+  assert.match(await page.innerText('#figure-messages'),/Codex.*仅文字/);
+  assert.equal(await retry.innerText(),'用 Ollama 重试');
+  assert(await retry.isEnabled());
+  await frame('codex',{connected:false});
+  await input.press('Enter');
+  assert(await retry.isDisabled());
+  assert.deepEqual(await page.evaluate(()=>window.requests),[]);
+  await frame('codex');
+  await input.press('Enter');
+  const requests=await page.evaluate(()=>window.requests);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].action,'chat');
+  assert.equal(requests[0].selection.blockId,'F001');
+  assert.doesNotMatch(requests[0].selection.text,/已附|原图/);
+  assert.deepEqual(errors,[]);
   console.log('Translation view preserves figures, tables, Chinese layout, annotations and selection offsets.');
 } finally {
   await browser.close();
