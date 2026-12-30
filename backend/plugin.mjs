@@ -5,12 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 const build = new URL(import.meta.url).searchParams.get('build') || String(Date.now());
-const [{ ReadingEngine, VERSION, PROTOCOL_VERSION, makeExtractor }, { HarnessModel, loadNatureSkills }, { makeLayoutExtractor }, { makeOrderRepair }, { LocalServiceHost, readerServicePort }] = await Promise.all([
+const [{ ReadingEngine, VERSION, PROTOCOL_VERSION, makeExtractor }, { HarnessModel, loadNatureSkills }, { makeLayoutExtractor }, { makeOrderRepair }, { LocalServiceHost, readerServicePort }, { createAgentRegistry }] = await Promise.all([
   import(new URL(`./engine.mjs?build=${build}`, import.meta.url).href),
   import(new URL(`./harness.mjs?build=${build}`, import.meta.url).href),
   import(new URL(`./layout.mjs?build=${build}`, import.meta.url).href),
   import(new URL(`./reading-order.mjs?build=${build}`, import.meta.url).href),
-  import(new URL(`./service-host.mjs?build=${build}`, import.meta.url).href)
+  import(new URL(`./service-host.mjs?build=${build}`, import.meta.url).href),
+  import(new URL(`./agents.mjs?build=${build}`, import.meta.url).href)
 ]);
 
 export const name = '@dsh-external/zotero-nature-reader';
@@ -33,24 +34,37 @@ async function bodyOf(request) {
 }
 
 export async function apply(ctx, config = {}) {
+  const host = createHost(ctx, config);
+  ctx.effect(() => () => host.close(), 'zotero-nature: exclusive reader service');
+  await host.start();
+}
+
+export async function startStandalone(config = {}) {
+  const host = createHost(null, config);
+  try {
+    await host.start();
+    if (!host.current) throw new Error('同一配置已有精读服务在运行。已启动 DSH 配套端时，可直接在侧栏切换智能体。');
+    return host;
+  } catch (error) { await host.close(); throw error; }
+}
+
+function createHost(ctx, config) {
   const home = config.dshHome || process.env.DSH_HOME || path.join(homedir(), '.dsh');
-  const host = new LocalServiceHost({
+  return new LocalServiceHost({
     port: config.servicePort ?? readerServicePort(home),
     createServer: () => http.createServer((_request, response) => send(response, 503, { error: 'Nature 服务正在准备，请稍后重试。' })),
     activate: server => activateReader(ctx, config, home, server),
-    log: error => ctx.logger?.warn?.(`[Zotero Nature] ${String(error?.message || error)}`)
+    log: error => ctx?.logger?.warn?.(`[Zotero Nature] ${String(error?.message || error)}`)
   });
-  ctx.effect(() => () => host.close(), 'zotero-nature: exclusive reader service');
-  await host.start();
 }
 
 async function activateReader(ctx, config, home, server) {
   const connectionFile = path.join(home, 'zotero-nature', 'connection.json');
   const skillRoot = config.skillRoot || path.join(homedir(), '.codex', 'skills');
-  const nature = await loadNatureSkills(skillRoot);
+  const nature = ctx ? await loadNatureSkills(skillRoot) : null;
   const token = randomBytes(32).toString('hex');
   let engine, ready = false;
-  const log = error => ctx.logger?.warn?.(`[Zotero Nature] ${String(error?.message || error)}`);
+  const log = error => ctx?.logger?.warn?.(`[Zotero Nature] ${String(error?.message || error)}`);
   const dispose = async () => {
     ready = false;
     try { await engine?.close(); }
@@ -62,7 +76,8 @@ async function activateReader(ctx, config, home, server) {
     }
   };
   try {
-  const model = new HarnessModel({ ctx, nature, preset: config.agentPreset || 'standard', checkpoint: doc => engine.save(doc) });
+  const harness = ctx ? new HarnessModel({ ctx, nature, preset: config.agentPreset || 'standard', checkpoint: doc => engine.save(doc) }) : null;
+  const model = await createAgentRegistry({ home, harness });
   const python = config.python || (process.platform === 'win32'
     ? path.join(project, '.venv', 'Scripts', 'python.exe')
     : path.join(project, '.venv', 'bin', 'python'));
@@ -71,7 +86,7 @@ async function activateReader(ctx, config, home, server) {
     reorder: makeOrderRepair(python, path.join(project, 'backend', 'reading_order.py')),
     enrichLayout: makeLayoutExtractor(python, path.join(project, 'backend', 'layout.py')), log });
   await engine.start();
-  for (const doc of engine.documents.values()) if (doc.sessions.reading && !doc.guideDraft && doc.reading?.status === 'error' && !doc.reading.guide && doc.reading.doneBlocks === doc.reading.totalBlocks) {
+  for (const doc of engine.documents.values()) if (ctx?.sessionPersistence && (doc.reading?.agentId || 'dsh') === 'dsh' && doc.sessions.reading && !doc.guideDraft && doc.reading?.status === 'error' && !doc.reading.guide && doc.reading.doneBlocks === doc.reading.totalBlocks) {
     let handle;
     try {
       handle = await ctx.sessionPersistence.open(doc.sessions.reading, 'read');
@@ -90,9 +105,9 @@ async function activateReader(ctx, config, home, server) {
       if (!/^127\.0\.0\.1:\d+$/.test(host) || (request.headers.origin && !/^chrome:\/\//.test(request.headers.origin))) return send(response, 403, { error: '仅接受本机 Zotero 请求。' });
       const given = Buffer.from(String(request.headers.authorization || ''));
       const expected = Buffer.from('Bearer ' + token);
-      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return send(response, 401, { error: '连接凭据已更新，请重新连接 Harness。' });
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return send(response, 401, { error: '连接凭据已更新，请重新连接精读服务。' });
       const url = new URL(request.url, 'http://' + host);
-      if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true, version: VERSION, protocolVersion: PROTOCOL_VERSION, natureSkills: nature.skills.map(skill => skill.name) });
+      if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true, version: VERSION, protocolVersion: PROTOCOL_VERSION, agents: model.agents, host: ctx ? 'dsh' : 'standalone', natureSkills: nature?.skills.map(skill => skill.name) || [] });
       if (request.method === 'POST' && url.pathname === '/paper/open') return send(response, 200, await engine.open(await bodyOf(request)));
       const match = url.pathname.match(/^\/paper\/([A-Za-z0-9-]+)(?:\/(generate|chat|cancel|layout|reflow))?$/);
       if (match) {
@@ -104,7 +119,11 @@ async function activateReader(ctx, config, home, server) {
         }
         if (request.method === 'POST') {
           const body = await bodyOf(request);
-          if (action === 'generate') return send(response, 202, engine.startReading(key,{autoReflow:body.autoReflow!==false}));
+          if (!body || typeof body !== 'object' || Array.isArray(body) ||
+              ['model','executable','baseUrl','apiKey','apiKeyEnv','vision','args','env','agent'].some(k => Object.hasOwn(body,k))) {
+            throw new Error('智能体参数只能在本机配置。');
+          }
+          if (action === 'generate') return send(response, 202, engine.startReading(key,{autoReflow:body.autoReflow!==false,agentId:body.agentId}));
           if (action === 'reflow') return send(response, 202, await engine.reflow(key,body.mode,body));
           if (action === 'layout') return send(response, 202, engine.retryLayout(key));
           if (action === 'chat') return send(response, 202, await engine.ask(key, body));
@@ -115,7 +134,7 @@ async function activateReader(ctx, config, home, server) {
     } catch (error) { send(response, error.statusCode || 400, { error: String(error.message || error) }); }
   });
   await mkdir(path.dirname(connectionFile), { recursive: true });
-  await writeFile(connectionFile + '.tmp', JSON.stringify({ protocolVersion: PROTOCOL_VERSION, version: VERSION, pid: process.pid,
+  await writeFile(connectionFile + '.tmp', JSON.stringify({ protocolVersion: PROTOCOL_VERSION, version: VERSION, agentProtocol: 1, pid: process.pid,
     url: `http://127.0.0.1:${server.address().port}`, token, startedAt: Date.now(), project, build }, null, 2), { mode: 0o600 });
   await rename(connectionFile + '.tmp', connectionFile);
   ready = true;

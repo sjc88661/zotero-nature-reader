@@ -12,7 +12,7 @@ const {translated, contentId, currentReflow, runReflow} = await import(
   new URL('./reflow.mjs'+new URL(import.meta.url).search,import.meta.url));
 
 export const PROTOCOL_VERSION = 1;
-export const VERSION = '0.2.18';
+export const VERSION = '0.2.19';
 const clone = value => structuredClone(value);
 const interrupted = new Set(['pending', 'streaming', 'extracting', 'translating']);
 
@@ -35,7 +35,7 @@ export function parseJSON(text) {
     if (from >= 0 && to > from) {
       const candidate = cleaned.slice(from, to + 1);
       try { return JSON.parse(candidate); }
-      catch (error) {
+      catch {
         // Some model responses close {overview:...} before the other guide fields.
         // Remove only that proven top-level boundary, then require strict JSON.
         let depth = 0, quoted = false, escaped = false;
@@ -45,16 +45,19 @@ export function parseJSON(text) {
           if (char === '"') { quoted = true; continue; }
           if (char === '{') depth++;
           if (char === '}' && --depth === 0) {
-            const head = JSON.parse(candidate.slice(0, index + 1)), tail = candidate.slice(index + 1);
+            let head;
+            try { head = JSON.parse(candidate.slice(0, index + 1)); } catch { break; }
+            const tail = candidate.slice(index + 1);
             if (typeof head.overview === 'string' && Object.keys(head).every(key => ['overview','readingOrder','highlights','glossary'].includes(key))
-              && /^,\s*"(?:readingOrder|highlights|glossary)"\s*:/.test(tail)) return JSON.parse(candidate.slice(0, index) + tail);
+              && /^,\s*"(?:readingOrder|highlights|glossary)"\s*:/.test(tail)) {
+              try { return JSON.parse(candidate.slice(0, index) + tail); } catch { break; }
+            }
             break;
           }
         }
-        throw error;
       }
     }
-    throw new Error('模型未返回完整 JSON；已有内容已保存，可继续生成。');
+    throw new Error('模型未返回完整 JSON，已有内容已保存，可继续生成。');
   }
 }
 
@@ -114,14 +117,14 @@ export class ReadingEngine {
         if (doc.version !== 1 || doc.key !== entry.name || paperIdentity(doc.paper) !== doc.paperId) continue;
         doc.directory = path.dirname(file); doc.chat ||= []; doc.sessions ||= {};
         for (const record of doc.chat) if (interrupted.has(record.status)) {
-          record.status = 'interrupted'; record.error = 'Harness 已重启，可重新提问。'; record.updatedAt = Date.now();
+          record.status = 'interrupted'; record.error = '精读服务已重启，可重新提问。'; record.updatedAt = Date.now();
         }
         if (doc.reading && interrupted.has(doc.reading.status)) {
           doc.reading.status = 'interrupted'; doc.reading.error = '生成已中断，点击“继续精读”可接续。'; doc.reading.revision++; doc.reading.updatedAt = Date.now();
         }
         if (doc.reflow?.status==='running') {
           doc.reflow.status='interrupted'; doc.reflow.revision++;
-          doc.reflow.error='Harness 已重启，可重新排版。';
+          doc.reflow.error='精读服务已重启，可重新排版。';
         }
         this.documents.set(doc.key, doc);
         try { if (await this.migrateReadingOrder(doc)) continue; }
@@ -337,6 +340,14 @@ export class ReadingEngine {
     await this.save(doc);
   }
 
+  // Resolve once, before starting the job. A different agent can answer a
+  // question while this job translates and reflows the same document.
+  selectModel(agentId = 'dsh') {
+    if (this.model.select) return this.model.select(agentId);
+    if (agentId !== 'dsh') throw new Error('当前服务不支持该智能体。');
+    return this.model;
+  }
+
   async reflow(key,mode,expected={}) {
     const doc=this.get(key), jobKey=key+':reflow';
     if (mode==='cancel') return this.cancel(key,'reflow');
@@ -352,18 +363,19 @@ export class ReadingEngine {
     } else if (mode==='start') {
       if (this.jobs.has(key+':reading')) throw new Error('正在精读，请等待当前任务完成。');
       if (!translated(doc.reading)) throw new Error('请先完成全文翻译。');
-      this.launchReflow(doc).catch(error=>this.log(error));
+      this.launchReflow(doc,undefined,this.selectModel(expected.agentId)).catch(error=>this.log(error));
     } else throw new Error('未知的排版操作。');
     return this.snapshot(key);
   }
 
-  launchReflow(doc,parentSignal) {
+  launchReflow(doc,parentSignal,model=this.selectModel()) {
     const jobKey=doc.key+':reflow', existing=this.jobs.get(jobKey);
     if (existing) return existing.promise;
     const controller=new AbortController();
     const signal=parentSignal ? AbortSignal.any([parentSignal,controller.signal]) : controller.signal;
     const previous=currentReflow(doc);
     const result=doc.reflow={
+      agentId:model.id || 'dsh',
       readingId:doc.reading.id,contentId:contentId(doc.reading),
       revision:(previous?.revision||0)+1,status:'running',error:'',done:0,total:0,
       enabled:previous?.enabled||false,hasPlan:!!previous?.plan,plan:previous?.plan||null,
@@ -378,7 +390,7 @@ export class ReadingEngine {
         signal.throwIfAborted();
         this.ensureLayout(doc);
         await this.layoutJobs.get(doc.key);
-        const update=await runReflow(doc,this.layouts.get(doc.key),this.model,signal,progress);
+        const update=await runReflow(doc,this.layouts.get(doc.key),model,signal,progress);
         signal.throwIfAborted();
         if (currentReflow(doc)!==result) throw new Error('文献内容已更新，请重新排版。');
         Object.assign(result,update,{status:'complete',hasPlan:!!update.plan,enabled:!!update.plan});
@@ -395,22 +407,25 @@ export class ReadingEngine {
     return promise;
   }
 
-  startReading(key,{autoReflow=true}={}) {
+  startReading(key,{autoReflow=true,agentId}={}) {
     const doc = this.get(key), jobKey = `${key}:reading`;
     if (this.jobs.has(jobKey)) return this.snapshot(key);
     if (this.jobs.has(key+':reflow')) throw new Error('本篇正在智能重排，请稍后继续精读。');
     if (doc.reading?.status === 'complete' && !doc.reading.blocks.some(b => b.asset && ['figure', 'table'].includes(b.type) && b.readingNote?.status !== 'complete')) return this.snapshot(key);
     const controller = new AbortController();
-    const promise = this.generate(doc, controller.signal,autoReflow).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
+    const model = this.selectModel(agentId);
+    const promise = this.generate(doc, controller.signal,autoReflow,model).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
     this.jobs.set(jobKey, { controller, promise });
     return this.snapshot(key);
   }
 
-  async generate(doc, signal,autoReflow=true) {
+  async generate(doc, signal,autoReflow=true,model=this.selectModel()) {
     doc.reading ||= { id: `${doc.attachmentKey}:${doc.fingerprint}`, attachmentKey: doc.attachmentKey,
       fingerprint: doc.fingerprint, title: doc.paper.title, status: 'extracting', revision: 0,
       totalBlocks: 0, doneBlocks: 0, blocks: [], guide: null, assets: [], notes: [], error: '', updatedAt: Date.now() };
     const reading = doc.reading;
+    if (doc.guideDraft && (reading.agentId || 'dsh') !== (model.id || 'dsh')) delete doc.guideDraft;
+    reading.agentId = model.id || 'dsh';
     reading.error = ''; reading.status = reading.blocks.length ? 'translating' : 'extracting';
     try {
       await this.checkpointReading(doc);
@@ -433,10 +448,10 @@ export class ReadingEngine {
           paragraphIds: paragraphById.get(block.id) || [block.id] }));
         const context = [...new Set(batch.map(b=>paragraphById.get(b.id)).filter(Boolean))].map(ids => ({ids,
           original: ids.map(id => reading.blocks.find(b=>b.id===id).original).join(' ')}));
-        const prompt = `使用已加载的 nature-reader 规范翻译这篇文献《${doc.paper.title}》的以下来源块。块 ID 是 PDF 物理定位片段，不代表完整段落；paragraphIds 相同的块属于一个连续段落，请结合给出的完整段落上下文翻译，各块只翻译自身原文，不重复相邻内容。不得添加“本段承接”“分栏截断”“下接 Sxxx”等版式说明或补写省略号。全文由程序分批处理，本轮只返回本批译文，不生成摘要或文件。逐项保留 id 与事实、术语、引用及数字。图注完整翻译，数学公式不得改写或猜测；不确定内容显式注明。不要使用工具、不要输出解释或代码围栏。只输出 JSON：{"blocks":[{"id":"S001","translation":"中文译文"}]}。每个输入 id 恰好出现一次。\n\n${JSON.stringify({blocks:input,paragraphContext:context})}`;
+        const prompt = `使用 Nature 精读规范翻译这篇文献《${doc.paper.title}》的以下来源块。块 ID 是 PDF 物理定位片段，不代表完整段落；paragraphIds 相同的块属于一个连续段落，请结合给出的完整段落上下文翻译，各块只翻译自身原文，不重复相邻内容。不得添加“本段承接”“分栏截断”“下接 Sxxx”等版式说明或补写省略号。全文由程序分批处理，本轮只返回本批译文，不生成摘要或文件。逐项保留 id 与事实、术语、引用及数字。图注完整翻译，数学公式不得改写或猜测；不确定内容显式注明。不要使用工具、不要输出解释或代码围栏。只输出 JSON：{"blocks":[{"id":"S001","translation":"中文译文"}]}。每个输入 id 恰好出现一次。\n\n${JSON.stringify({blocks:input,paragraphContext:context})}`;
         let parsed;
         for (let attempt = 0; attempt < 2; attempt++) {
-          const text = await this.model.run({ doc, kind: 'reading', prompt: prompt + (attempt ? '\n上轮格式不完整，请严格返回上述 JSON，完整包含每个 id。' : ''), signal });
+          const text = await model.run({ doc, kind: 'reading', prompt: prompt + (attempt ? '\n上轮格式不完整，请严格返回上述 JSON，完整包含每个 id。' : ''), signal });
           try {
             parsed = parseJSON(text);
             if (!Array.isArray(parsed.blocks) || parsed.blocks.length !== batch.length || new Set(parsed.blocks.map(row => row.id)).size !== batch.length
@@ -451,13 +466,13 @@ export class ReadingEngine {
       // Only a newly finished translation starts an automatic run. Resuming
       // a failed guide or opening a saved paper must never incur another call.
       if (autoReflow && batches.length && translated(reading) && !currentReflow(doc)) {
-        await this.launchReflow(doc,signal).catch(error=>this.log(error));
+        await this.launchReflow(doc,signal,model).catch(error=>this.log(error));
         signal.throwIfAborted();
       }
       if (!reading.guide) {
         const material = reading.blocks.filter(block => block.original).map(block => `[${block.id} p.${block.page}] ${block.original}`).join('\n\n');
-        const prompt = `按照 nature-reader 为文献《${doc.paper.title}》生成中文精读指南。依据下面的来源块，不补写无依据的结论。给出阅读顺序、研究目标、方法、主要结果、局限与术语。重点卡片必须引用一个真实 blockId，original 必须是该块中的连续原句，translation 为该句中文；explanation 是阅读提示。只返回 JSON：{"overview":"...","readingOrder":["..."],"highlights":[{"category":"研究目标|研究方法|主要结果|结论|局限","blockId":"S001","original":"原句","translation":"译文","explanation":"..."}],"glossary":[{"term":"...","translation":"...","note":"..."}]}。不调用工具，不输出围栏。\n\n${material}`;
-        const reply = doc.guideDraft || await this.model.run({ doc, kind: 'reading', prompt, signal });
+        const prompt = `按照 Nature 精读规范为文献《${doc.paper.title}》生成中文精读指南。依据下面的来源块，不补写无依据的结论。给出阅读顺序、研究目标、方法、主要结果、局限与术语。重点卡片必须引用一个真实 blockId，original 必须是该块中的连续原句，translation 为该句中文；explanation 是阅读提示。只返回 JSON：{"overview":"...","readingOrder":["..."],"highlights":[{"category":"研究目标|研究方法|主要结果|结论|局限","blockId":"S001","original":"原句","translation":"译文","explanation":"..."}],"glossary":[{"term":"...","translation":"...","note":"..."}]}。不调用工具，不输出围栏。\n\n${material}`;
+        const reply = doc.guideDraft || await model.run({ doc, kind: 'reading', prompt, signal });
         doc.guideDraft = reply; await this.save(doc);
         const guide = parseJSON(reply);
         if (typeof guide.overview !== 'string' || !Array.isArray(guide.highlights)) throw new Error('精读指南格式不完整，全文译文已保存，可继续生成。');
@@ -474,10 +489,10 @@ export class ReadingEngine {
         signal.throwIfAborted();
         const material = this.figureMaterial(doc, block);
         let mode = 'caption';
-        const text = await this.model.run({ doc, kind: 'reading', prompt: this.figurePrompt(doc, block, material.context),
+        const text = await model.run({ doc, kind: 'reading', prompt: this.figurePrompt(doc, block, material.context),
           images: material.images, signal, onInputMode: value => { mode = value; } });
         if (!text?.trim()) throw new Error('图表解读未返回内容，可继续生成；已有译文已保存。');
-        block.readingNote = { status: 'complete', text, mode, updatedAt: Date.now() };
+        block.readingNote = { status: 'complete', agentId: reading.agentId, text, mode, updatedAt: Date.now() };
         await this.checkpointReading(doc);
       }
       reading.status = source.incomplete ? 'interrupted' : 'complete';
@@ -507,7 +522,7 @@ export class ReadingEngine {
     return `为这张图表生成 Nature 精读阅读提示，文献《${doc.paper.title}》，来源 [${block.id} p.${block.page}]。用中文约 300–500 字说明：研究问题、各分面/坐标/图例的阅读顺序、主要结果、与正文结论的关系、不能据此得出的结论。表格说明行列和关键比较。引用真实图注和正文块 ID，不虚构数值；看不清或原文未说明的内容明确标注。使用简洁 Markdown，不生成 JSON 或文件，不调用工具。\n\n${context}`;
   }
 
-  async ask(key, { id = randomUUID(), question, selection = null, retry = false }) {
+  async ask(key, { id = randomUUID(), question, selection = null, retry = false, agentId = 'dsh' }) {
     const doc = this.get(key), jobKey = `${key}:chat`;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error('对话 ID 无效。');
     const existing = doc.chat.find(record => record.id === id);
@@ -522,20 +537,24 @@ export class ReadingEngine {
       if (!question.startsWith(label)) question = label + question;
     }
     if (!question || question.length > 30000) throw new Error('请输入不超过 30000 字的问题。');
-    const record = existing || { source: 'dsh', id, question, answer: '', status: 'pending', createdAt: Date.now(), updatedAt: Date.now() };
+    const model = this.selectModel(agentId);
+    const record = existing || { id, question, answer: '', status: 'pending', createdAt: Date.now(), updatedAt: Date.now() };
     if (existing) Object.assign(record, { question, status: 'pending', error: '', updatedAt: Date.now() });
     else doc.chat.push(record);
+    record.source = agentId === 'dsh' ? 'dsh' : 'nature';
+    if ((record.agentId || 'dsh') !== agentId) { record.answer = ''; delete record.imageMode; }
+    record.agentId = agentId;
     record.selection = selection ? clone(selection) : null;
     const controller = new AbortController();
     this.jobs.set(jobKey, { controller, promise: Promise.resolve() });
     try { await this.save(doc); }
     catch (error) { this.jobs.delete(jobKey); throw error; }
-    const promise = this.answer(doc, record, selection, controller.signal).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
+    const promise = this.answer(doc, record, selection, controller.signal, model).catch(error => this.log(error)).finally(async () => { this.jobs.delete(jobKey); await this.save(doc); });
     this.jobs.set(jobKey, { controller, promise });
     return this.snapshot(key);
   }
 
-  async answer(doc, record, selection, signal) {
+  async answer(doc, record, selection, signal, model=this.selectModel()) {
     let lastSave = 0;
     try {
       const source = await this.source(doc, signal);
@@ -554,27 +573,31 @@ export class ReadingEngine {
       }
       const selectionText = selection?.text ? String(selection.text).slice(0, 15000) : '';
       let generatedContext='';
-      if(selection?.origin==='reading-note')generatedContext=figure?.readingNote?.text||'';
-      else if(selection?.origin==='conversation'){
+      // Share only the explicit quote across agents. New one-shot adapters
+      // manage recent same-provider context in memory, never from disk.
+      const fromDsh = item => record.agentId === 'dsh' && (item?.agentId || 'dsh') === 'dsh';
+      if(selection?.origin==='reading-note') {
+        generatedContext = fromDsh(figure?.readingNote) ? figure?.readingNote?.text || '' : selectionText;
+      } else if(selection?.origin==='conversation'){
         const prior=doc.chat.find(r=>r.id===selection.recordId&&r.id!==record.id);
         if(!prior)throw new Error('引用的对话不属于当前文献，请重新选中。');
-        generatedContext=selection.recordRole==='user'?prior.question:prior.answer;
+        generatedContext = fromDsh(prior) ? (selection.recordRole==='user' ? prior.question : prior.answer) : selectionText;
       }
       const contextNotice=generatedContext?`\n选段上下文（来自先前的提问或 AI 解读，并非论文原文；可能有误，须对照原文核实）：\n${generatedContext.slice(0,30000)}\n`:'';
       const prompt = figure && selection.figureNote ? this.figurePrompt(doc, figure, material.context)
         : `你是这篇文献的阅读导师，使用 Nature 精读规范，中文回答。明确区分论文事实、推论与外部背景。每个论文相关要点尽量附上 [S001 p.1] 形式的真实来源。不要编造段落编号。${figure ? '本轮图像是否可见由下方图像输入状态确定。' : '当前只提供图注和文字，不能声称看到了图片中的细节。'}\n文献：${doc.paper.title}\n${selected ? `选中来源：[${selected.id} p.${selected.page}]\n` : ''}${selectionText ? '用户选中的文本：\n' + selectionText + '\n' : ''}${contextNotice}\n原文材料：\n${material?.context || context}\n\n用户问题：${record.question}`;
       record.status = 'streaming'; record.updatedAt = Date.now(); await this.save(doc);
       const basis = () => figure && record.imageMode === 'caption' ? '**仅依据图注与正文：当前模型未接收实际图像。**\n\n' : '';
-      const answer = await this.model.run({ doc, kind: 'chat', prompt, images: material?.images || [], signal,
+      const answer = await model.run({ doc, record, kind: 'chat', prompt, images: material?.images || [], signal,
         onInputMode: mode => { record.imageMode = mode; }, onText: text => {
         record.answer = basis() + text; record.updatedAt = Date.now();
         if (Date.now() - lastSave > 1000) { lastSave = Date.now(); void this.save(doc).catch(error => this.log(error)); }
       } });
       signal.throwIfAborted();
-      if (!answer?.trim()) throw new Error('Harness 未返回可用回答。');
+      if (!answer?.trim()) throw new Error('智能体未返回可用回答。');
       record.answer = basis() + answer; record.status = 'complete'; record.error = '';
       if (figure && selection.figureNote) {
-        figure.readingNote = { status: 'complete', text: answer, mode: record.imageMode || 'caption', recordId: record.id, updatedAt: Date.now() };
+        figure.readingNote = { status: 'complete', agentId: record.agentId, text: answer, mode: record.imageMode || 'caption', recordId: record.id, updatedAt: Date.now() };
         await this.checkpointReading(doc);
       }
     } catch (error) {
@@ -592,8 +615,8 @@ export class ReadingEngine {
 
   async close() {
     this.closed = true;
-    for (const job of this.jobs.values()) job.controller.abort(new Error('DSH 插件正在关闭。'));
-    this.extractionController.abort(new Error('DSH 插件正在关闭。'));
+    for (const job of this.jobs.values()) job.controller.abort(new Error('精读服务正在关闭。'));
+    this.extractionController.abort(new Error('精读服务正在关闭。'));
     await Promise.allSettled(this.opening.values());
     await Promise.allSettled([...this.jobs.values()].map(job => job.promise));
     await Promise.allSettled(this.layoutJobs.values());
